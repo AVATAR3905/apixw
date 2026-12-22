@@ -33,8 +33,9 @@ one job table, so each only collects what the others have not.
 
 Either one is enough for a daily headline index. The PC does not have to stay
 on: one hour a day covers all 50 pairs, and on days it is off GitHub still
-collects the headline. **Without either one there are no real fares**, runs fail
-and the index gets no new values.
+collects the headline. **Without either one almost no real fares come
+in**: Akasa sometimes answers GitHub for a route or two. Runs then fail and the
+index keeps its last value, because a national value needs 80% of the routes.
 
 GitHub needs an API because, since 2026-12-17, Google does not serve search
 results to its servers (they get the Flights home page or a bot check), and
@@ -51,8 +52,9 @@ live collector.
 - In live mode only observed fares are stored. A source with no data adds nothing.
 - Google Flights requests are 5 to 9 seconds apart. After three refusals in a
   row it is left alone for the rest of the run.
-- A run fails (red on GitHub, exit code 1 in the local log) when fewer than half
-  of the routes have a real T+15 fare from the last 24 hours, or when
+- A run fails (red on GitHub, exit code 1 in the local log) when fewer than
+  80% of the routes have a real T+15 fare from the last 24 hours (the index is not
+  published below that), or when
   `DATABASE_URL` is set but unreachable.
 
 ### Set up cloud collection (no PC needed)
@@ -79,6 +81,12 @@ It installs a separate environment, tests the sources and schedules hourly runs
 for whenever the PC is on and signed in. Logs are in
 `logs\local_collection_<date>.log`. To stop it:
 `Unregister-ScheduledTask -TaskName 'APIx Local Collection'`
+
+### Official airfare CPI
+
+Every run also reads MoSPI's airfare CPI from `api.mospi.gov.in` (no key) and
+stores new or revised months. If that fails, the stored months stay as they are
+and the collection carries on; the run's summary shows it as `official_airfare_cpi`.
 
 ### When something looks wrong
 

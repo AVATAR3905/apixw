@@ -76,8 +76,8 @@ The political-economy pitch in ~90 seconds — why this isn't "another airfare w
 ```text
 Policy Signal        GET /api/v1/analytics/policy-signal          (STRUCTURAL 107.07 vs baseline 100.01, +7.06%;
                                                                    ATF +3.82% co-movement, 4 carriers → CPI passthrough call)
-Leading Indicator    GET /api/v1/analytics/leading-indicator      (Billion-Prices weekly lead-lag vs MoSPI CPI,
-                                                                   6 aligned weeks, lags 0-4, confident-r windows only)
+Leading Indicator    GET /api/v1/analytics/leading-indicator      (monthly lead-lag vs MoSPI's airfare CPI,
+                                                                   lags 0-2 months, from 12 shared months)
 Explainable Alerts   GET /api/v1/analytics/alerts                 (6 alerts, 0 unexplained: every event has an ATF/
                                                                    festival/availability/DOW correlation, plain English text)
 HHI Concentration    GET /api/v1/analytics/concentration         (avg HHI 2259.9; DEL-IXS 3335.8 & DEL-DHM 3261.7 HIGH;
@@ -224,7 +224,7 @@ audience sees the genuine neural extraction (tokens → fare cards → VLM field
 - **Screen:** Lead-Time WOW (`http://localhost:3000/lead-time`)
 
 ### 3:30 – 4:30 | MoSPI Benchmark Directional Co-Movement
-- **Narrative:** "Rather than claiming artificial identical levels with official retrospective surveys, we reframe benchmark comparison honestly as **Directional Co-Movement Analysis** against MoSPI's real published CPI (item 07.3 Passenger transport services, 2024=100, transcribed from official Press Release PDFs). Right now the API honestly reports `INSUFFICIENT_REAL_OVERLAP`: MoSPI publishes with a 5-6 week lag, so its latest month (July 2026) doesn't yet overlap our own operating history, which only started in August. We show the illustrative reference scorecard shape -- clearly flagged as non-live -- rather than fabricate a correlation number, and the comparison will compute for real the moment both series share 3+ overlapping months."
+- **Narrative:** "We compare our monthly index with MoSPI's own domestic airfare CPI, read straight from MoSPI's open API. We compare direction, not level, because the two measure fares differently. We show every shared month as it is, and we do not quote a correlation until a full year is shared, because a few months can match by chance."
 - **Screen:** Benchmark Validation (`http://localhost:3000/validation`)
 
 ### 4:30 – 5:15 | ATF (Jet Fuel) Macro Context & Quality Gate

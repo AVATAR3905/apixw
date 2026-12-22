@@ -40,8 +40,8 @@
 |  - IQR/MAD Anomaly Detector + Escalation (anomaly_detector.py, anomaly_service.py)|
 |  - Confidence Scoring (confidence.py: composite quality x feed trust + band)      |
 |  - Volatility/Surge + Feed Drift (volatility.py, drift_detector.py)               |
-|  - Forecast Ensemble (services/ml/): TimesFM 2.5 50% + LightGBM/Conformal 35% +   |
-|    Statistical STL+ARIMA 15% (services/ml/forecast_service/)                      |
+|  - Forecasts (services/ml/): STL+ARIMA; TimesFM 2.5 and LightGBM where installed, |
+|    weighted 50/35/15 and rescaled to the models that ran                          |
 |  - Forecast Backtesting (forecast_snapshots -> /forecast/accuracy vs realized)   |
 +-----------------------------------------------------------------------------------+
                                          |
@@ -222,4 +222,4 @@ switch back.
    - **Feed-cohort correlation** — `SourceCorrelationTracker` computes rolling Pearson r between CARRIER_DIRECT and OTA_AGGREGATOR series; `r < 0.7` flags divergence, `GET /validation/source-correlation`.
 8. **Anomaly Detection & Alerting (v2.1):** `anomaly_detector.py` scores each index point with IQR fences + MAD z-scores, applies a 2% practical-significance floor, classifies `LOW/MODERATE/SEVERE`, and escalates (SEVERE, or ≥2 consecutive MODERATE). Hits persist as `anomaly_events`; `GET /analytics/anomalies`, `POST /analytics/run-anomaly-detection`.
 9. **Confidence Scores (v2.1):** `confidence.py` computes a 0–100 composite (quality × extraction-method trust, + cross-source agreement) mapped to HIGH/MEDIUM/LOW bands; `/api/v1/index` returns `confidence_score`, `confidence_band`, and `outlier_count`.
-10. **Forecast & Anomaly Extensions:** Ensemble forecast engine (TimesFM 2.5 + LightGBM conformal + STL/ARIMA) produces 28-day (past 28d observed + future 28d) projections with P10/P50/P90 confidence bands; volatility engine flags corridor surge alerts (`CALM` / `MODERATE` / `HIGH_VOLATILITY` / `SURGE_ALERT`).
+10. **Forecast & Anomaly Extensions:** Forecast engine (STL/ARIMA, plus TimesFM 2.5 and LightGBM where installed) produces 28-day (past 28d observed + future 28d) projections with P10/P50/P90 confidence bands; volatility engine flags corridor surge alerts (`CALM` / `MODERATE` / `HIGH_VOLATILITY` / `SURGE_ALERT`).

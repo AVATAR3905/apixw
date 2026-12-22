@@ -107,7 +107,7 @@ Extended analytical layer built for institutional/government users (PRD §7.1's 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/analytics/policy-signal` | RBI Monetary Policy Committee transmission classification (transient vs. structural price elevation) |
-| GET | `/analytics/leading-indicator` | Billion-Prices-style lead-lag relationship vs. official MoSPI CPI |
+| GET | `/analytics/leading-indicator` | Monthly lead-lag relationship vs. MoSPI's airfare CPI (from 12 shared months) |
 | GET | `/analytics/alerts` | Explainable anomaly alert feed |
 | GET | `/analytics/concentration` | Route-level carrier concentration (HHI) network-wide |
 | GET | `/analytics/concentration/{route_code}` | Single-route carrier concentration (HHI) |
