@@ -40,12 +40,12 @@ from packages.schemas.models import (  # noqa: E402
 from packages.shared.config import settings  # noqa: E402
 from packages.statistics.carrier_inflation import CarrierInflationService  # noqa: E402
 from packages.statistics.index_engine import AirfareIndexEngine  # noqa: E402
+from packages.statistics.recent_fares import UNREAD_SITES  # noqa: E402
 from packages.statistics.volatility import VolatilityService  # noqa: E402
 from services.index_engine.calculator_service import DailyIndexCalculatorService  # noqa: E402
 
-# These sites never had a working collector: every fare stored under their name was
-# produced by a formula (see _generate_calibrated_quotes in services/collectors/ota).
-NEVER_COLLECTED = ("MakeMyTrip India", "Yatra Online", "Cleartrip", "Skyscanner India")
+# Skyscanner has a collector, but its key was never set up in this repository.
+NEVER_COLLECTED = (*UNREAD_SITES, "Skyscanner India")
 GENERATED_METHODS = ("CALIBRATED_MODEL", "SYNTHETIC")
 GENERATED_FEEDS = ("CALIBRATED_BASELINE", "SYNTHETIC_BASELINE")
 

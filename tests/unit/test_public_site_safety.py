@@ -8,6 +8,7 @@ from apps.api import write_access
 from apps.api.main import app
 from apps.api.routers import ota_router
 from packages.shared.config import settings
+from packages.statistics.recent_fares import UNREAD_SITES
 from services.collectors.carrier_direct_scraper import CarrierDirectScraper
 from services.collectors.ota import multi_source_orchestrator
 from services.collectors.ota.makemytrip_scraper import MakeMyTripScraper
@@ -66,5 +67,5 @@ def test_generated_prices_are_not_shown_as_scraped(monkeypatch):
 
 def test_sites_nobody_reads_are_not_reported_healthy():
     sources = {s["name"]: s for s in client.get("/api/v1/ota/sources-status").json()["sources"]}
-    for name in ota_router.SITES_WITHOUT_COLLECTOR:
+    for name in UNREAD_SITES:
         assert (sources[name]["status"], sources[name]["real_fares_24h"]) == ("NO_COLLECTOR", 0)

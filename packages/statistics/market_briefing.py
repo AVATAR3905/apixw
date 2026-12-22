@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import Airline, FareObservation, IndexValue
+from packages.shared.config import settings
 from packages.shared.time_utils import utcnow
 from packages.statistics.benchmark_matcher import (
     MIN_MONTHS_FOR_CORRELATION,
@@ -18,6 +19,7 @@ from packages.statistics.benchmark_matcher import (
     next_month,
 )
 from packages.statistics.carrier_inflation import CarrierInflationService
+from packages.statistics.recent_fares import observed_fare
 from packages.statistics.volatility import VolatilityService
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,11 @@ def _round(value: Any, digits: int = 2) -> Optional[float]:
 
 def _saving(near: Optional[float], far: Optional[float]) -> Optional[float]:
     return round((near - far) / near * 100, 1) if near and far else None
+
+
+def _base_day() -> str:
+    day = datetime.date.fromisoformat(settings.BASE_PERIOD)
+    return f"{day.day} {day:%B %Y}"
 
 
 class MarketBriefingService:
@@ -100,7 +107,7 @@ class MarketBriefingService:
                     Airline.code == value["carrier_code"],
                     FareObservation.advance_purchase_days == horizon_days,
                     FareObservation.base_fare > 0,
-                    FareObservation.is_synthetic.is_(False),
+                    observed_fare(),
                     FareObservation.search_timestamp >= utcnow() - datetime.timedelta(days=7),
                 )
                 .order_by(FareObservation.base_fare.asc())
@@ -185,7 +192,7 @@ class MarketBriefingService:
         side = "above" if h["vs_base_pct"] >= 0 else "below"
         text = (
             f"On {h['period_date']} the national index was {h['index_value']}, "
-            f"{abs(h['vs_base_pct'])}% {side} its base of 1 August 2026."
+            f"{abs(h['vs_base_pct'])}% {side} its base of {_base_day()}."
         )
         if h["daily_change_pct"] is not None:
             text += f" It moved {h['daily_change_pct']:+.2f}% from the day before."
@@ -198,7 +205,7 @@ class MarketBriefingService:
         fare = c["value_leader_min_fare"]
         lowest = f" (from \u20b9{int(fare):,} in the last 7 days)" if fare else ""
         return (
-            f"Compared with each airline's own fares on 1 August 2026 (= 100), "
+            f"Compared with each airline's own fares on {_base_day()} (= 100), "
             f"{c['inflation_leader']} is highest at {c['inflation_leader_index']:.1f} and "
             f"{c['value_leader']} lowest at {c['value_leader_index']:.1f}{lowest}."
         )

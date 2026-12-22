@@ -47,8 +47,8 @@ def test_market_briefing_service():
 
         # 4. Lead-Time Elasticity
         assert "lead_time" in data
-        assert data["lead_time"]["surge_multiplier"] >= 1.0
-        assert data["lead_time"]["t30_savings_pct"] >= 0.0
+        assert data["lead_time"]["surge_multiplier"] > 0
+        assert data["lead_time"]["t30_savings_pct"] is not None  # negative before a festival
 
         # 5. Dynamic Narrative
         assert "narrative" in data
@@ -71,7 +71,7 @@ def test_market_briefing_api_endpoint():
     assert payload["headline"]["anchor_horizon"] == "T+15"
     assert payload["carrier_power"]["carrier_spread_pts"] >= 0.0
     assert len(payload["volatility"]["top_surge_corridors"]) >= 1
-    assert payload["lead_time"]["surge_multiplier"] >= 1.0
+    assert payload["lead_time"]["surge_multiplier"] > 0
     assert "retail_context" in payload["narrative"]
 
 

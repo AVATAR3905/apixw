@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from packages.schemas.models import Airline, CarrierIndex, FareObservation, Route, RouteWeight
 from packages.shared.config import settings
 from packages.statistics.estimators import available_fares
+from packages.statistics.recent_fares import observed_or_demo
 from packages.statistics.weights import DGCAWeightEngine
 
 
@@ -45,10 +46,12 @@ class CarrierInflationService:
         routes = db.query(Route).filter(Route.active).all()
         carrier_prices: Dict[str, float] = {}
 
+        usable = observed_or_demo(db, observation_date)
         for route in routes:
             obs = (
                 db.query(FareObservation)
                 .filter(
+                    usable,
                     FareObservation.route_id == route.id,
                     FareObservation.airline_id == airline.id,
                     FareObservation.search_timestamp
@@ -68,9 +71,7 @@ class CarrierInflationService:
             basic_obs = [o for o in obs if o.fare_family == "BASIC"]
             target_obs = basic_obs if basic_obs else obs
 
-            # Same rule as the national index: never mix generated and observed fares.
-            observed = [o for o in target_obs if not o.is_synthetic]
-            fares = available_fares(observed or target_obs, price_field)
+            fares = available_fares(target_obs, price_field)
             if fares:
                 carrier_prices[route.route_code] = min(fares)
 

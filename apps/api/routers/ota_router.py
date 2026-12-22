@@ -14,11 +14,10 @@ from sqlalchemy.orm import Session
 from database.session import get_db
 from packages.statistics.canonical_pricer import CanonicalPricer
 from packages.statistics.flight_matcher import FlightEntityMatcher
+from packages.statistics.recent_fares import UNREAD_SITES
 from services.collectors.health_service import CollectorHealthService
 from services.collectors.ota.multi_source_orchestrator import MultiSourceFlightOrchestrator
 
-# Listed for their fees; see _generate_calibrated_quotes in their scraper modules.
-SITES_WITHOUT_COLLECTOR = {"MakeMyTrip India", "Yatra Online", "Cleartrip"}
 NO_QUOTES_NOTE = (
     "No booking site could be read from this server just now. Stored fares from the "
     "scheduled collections are at /api/v1/quotes/live."
@@ -161,7 +160,7 @@ def get_sources_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
     for source in sources:
         fares = recent.get(source["id"], {"count": 0})["count"]
         source["real_fares_24h"] = fares
-        if source["name"] in SITES_WITHOUT_COLLECTOR:
+        if source["name"] in UNREAD_SITES:
             source["status"] = "NO_COLLECTOR"
         else:
             source["status"] = "HEALTHY" if fares else "NO_RECENT_DATA"

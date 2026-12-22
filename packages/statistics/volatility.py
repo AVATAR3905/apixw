@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from packages.schemas.models import Airline, FareObservation, Route, RouteVolatilityRecord
 from packages.statistics.estimators import available_fares
+from packages.statistics.recent_fares import observed_or_demo, recent_since
 
 
 class VolatilityService:
@@ -33,6 +34,7 @@ class VolatilityService:
             FareObservation.route_id == route_id,
             FareObservation.advance_purchase_days == horizon_days,
             FareObservation.cabin_class == "ECONOMY",
+            observed_or_demo(db, calculation_date),
         )
 
         if calculation_date:
@@ -47,8 +49,7 @@ class VolatilityService:
         if not observations:
             return None
 
-        observed = [o for o in observations if not o.is_synthetic]
-        fares = available_fares(observed or observations)
+        fares = available_fares(observations)
         if not fares:
             return None
 
@@ -204,9 +205,14 @@ class VolatilityService:
             .filter(
                 FareObservation.route_id == route.id,
                 FareObservation.cabin_class == "ECONOMY",
+                observed_or_demo(db),
             )
         )
 
+        if observation_date is None:
+            # One day, as the name says: the latest one with fares.
+            latest = recent_since(db, days=1)
+            observation_date = latest.date() if latest else None
         if observation_date:
             query = query.filter(
                 FareObservation.search_timestamp

@@ -19,6 +19,7 @@ from packages.shared.time_utils import utcnow
 from packages.statistics.core_filter import CoreIndexFilter
 from packages.statistics.estimators import RepresentativePriceEstimator
 from packages.statistics.index_engine import AirfareIndexEngine
+from packages.statistics.recent_fares import observed_or_demo
 from packages.statistics.variance import IndexVarianceError, IndexVarianceEstimator
 from packages.statistics.weights import DGCAWeightEngine
 
@@ -67,22 +68,6 @@ class DailyIndexCalculatorService:
         )
         return {rcode: est["representative_price"] for rcode, est in estimates.items()}
 
-    @staticmethod
-    def _has_observed_fares(db: Session, day: datetime.date) -> bool:
-        """Whether any fare stored for ``day`` was observed rather than generated."""
-        return (
-            db.query(FareObservation.id)
-            .filter(
-                FareObservation.search_timestamp
-                >= datetime.datetime.combine(day, datetime.time.min),
-                FareObservation.search_timestamp
-                <= datetime.datetime.combine(day, datetime.time.max),
-                FareObservation.is_synthetic.is_(False),
-            )
-            .first()
-            is not None
-        )
-
     @classmethod
     def _route_estimates_for_series(
         cls,
@@ -110,16 +95,13 @@ class DailyIndexCalculatorService:
         estimates: Dict[str, Any] = {}
         series_name = "BASE_FARE" if price_field == "base_fare" else "TOTAL_PRICE"
 
-        # Generated fares are only ever used on a day that has nothing else, i.e. in
-        # a demo database. One day never mixes them with observed fares.
-        observed_only = cls._has_observed_fares(db, observation_date)
+        usable = observed_or_demo(db, observation_date)
 
         for route in routes:
-            query = db.query(FareObservation)
-            if observed_only:
-                query = query.filter(FareObservation.is_synthetic.is_(False))
             observations = (
-                query.filter(
+                db.query(FareObservation)
+                .filter(
+                    usable,
                     FareObservation.route_id == route.id,
                     FareObservation.search_timestamp
                     >= datetime.datetime.combine(observation_date, datetime.time.min),

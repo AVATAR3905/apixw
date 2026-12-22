@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from apps.api.write_access import require_write_access
@@ -25,6 +26,7 @@ from packages.shared.config import settings
 from packages.shared.time_utils import utcnow
 from packages.statistics.carrier_inflation import CarrierInflationService
 from packages.statistics.estimators import available_fares
+from packages.statistics.recent_fares import observed_or_demo, recent_since
 from packages.statistics.source_correlation import SourceCorrelationTracker
 from packages.statistics.source_pair_auditor import SourcePairAuditor
 from packages.statistics.volatility import VolatilityService
@@ -1302,21 +1304,30 @@ def get_lead_time_analytics(route_code: str = Query("DEL-BOM"), db: Session = De
         (1, "T+1", "Departure Eve"),
     ]
 
+    # The last week: "how much more does it cost to book late" is about today's prices.
+    since = recent_since(db, days=7)
+    recent = (
+        db.query(
+            FareObservation.airline_id,
+            FareObservation.advance_purchase_days,
+            FareObservation.base_fare,
+        )
+        .filter(
+            observed_or_demo(db),
+            FareObservation.route_id == route.id,
+            FareObservation.search_timestamp >= since,
+            FareObservation.availability_status == "AVAILABLE",
+            FareObservation.base_fare > 0,
+        )
+        .all()
+        if since
+        else []
+    )
+
     curve = []
     for days, hor_code, label in horizons:
-        obs = (
-            db.query(FareObservation)
-            .filter(
-                FareObservation.route_id == route.id,
-                FareObservation.advance_purchase_days == days,
-            )
-            .all()
-        )
-        if obs:
-            fares = sorted([o.base_fare for o in obs if o.base_fare > 0])
-            price = fares[len(fares) // 2] if fares else None
-        else:
-            price = None
+        fares = sorted(o.base_fare for o in recent if o.advance_purchase_days == days)
+        price = fares[len(fares) // 2] if fares else None
 
         curve.append(
             {
@@ -1333,9 +1344,8 @@ def get_lead_time_analytics(route_code: str = Query("DEL-BOM"), db: Session = De
 
     # Carrier escalations
     airlines = {a.id: a.code for a in db.query(Airline).all()}
-    carrier_obs = db.query(FareObservation).filter(FareObservation.route_id == route.id).all()
     carrier_horizons = {}
-    for o in carrier_obs:
+    for o in recent:
         code = airlines.get(o.airline_id)
         if not code:
             continue
@@ -1343,8 +1353,7 @@ def get_lead_time_analytics(route_code: str = Query("DEL-BOM"), db: Session = De
             carrier_horizons[code] = {}
         if o.advance_purchase_days not in carrier_horizons[code]:
             carrier_horizons[code][o.advance_purchase_days] = []
-        if o.base_fare and o.base_fare > 0:
-            carrier_horizons[code][o.advance_purchase_days].append(o.base_fare)
+        carrier_horizons[code][o.advance_purchase_days].append(o.base_fare)
 
     carrier_escalations = []
     for code, hdict in carrier_horizons.items():
@@ -1411,18 +1420,17 @@ def get_quality_monitor(db: Session = Depends(get_db)):
     total = real_count + synth_count
     real_pct = round((real_count / total * 100), 1) if total > 0 else 0.0
 
-    scores = [
-        o[0]
-        for o in db.query(FareObservation.quality_score)
-        .filter(FareObservation.quality_score.isnot(None))
-        .all()
-    ]
-    if scores:
-        n_scores = len(scores)
-        b_90_100 = sum(1 for s in scores if s >= 90) / n_scores * 100
-        b_70_89 = sum(1 for s in scores if 70 <= s < 90) / n_scores * 100
-        b_50_69 = sum(1 for s in scores if 50 <= s < 70) / n_scores * 100
-        b_0_49 = sum(1 for s in scores if s < 50) / n_scores * 100
+    # Counted by the database: fetching every score took over 20 seconds.
+    score = FareObservation.quality_score
+    n_scores, *in_brackets = db.query(
+        func.count(score),
+        *(
+            func.count(score).filter(score >= low, score < high)
+            for low, high in ((90, 1000), (70, 90), (50, 70), (-1000, 50))
+        ),
+    ).one()
+    if n_scores:
+        b_90_100, b_70_89, b_50_69, b_0_49 = (n / n_scores * 100 for n in in_brackets)
         score_dist = [
             {"bracket": "90-100 (ACCEPT)", "percentage": round(b_90_100, 1)},
             {"bracket": "70-89 (ACCEPT_WARNING)", "percentage": round(b_70_89, 1)},

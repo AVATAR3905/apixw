@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import FareObservation, Route
+from packages.statistics.recent_fares import observed_or_demo
 
 UDAN_TARGET_INR = 2500.0
 BREACH_MULTIPLIER = 1.5  # fare > 1.5x target / trunk median = breach flag
@@ -125,6 +126,7 @@ class UDANMonitor:
         lookback_days: int,
     ) -> List[float]:
         query = db.query(FareObservation.base_fare).filter(
+            observed_or_demo(db),
             FareObservation.route_id == route_id,
             FareObservation.advance_purchase_days == horizon_days,
             FareObservation.availability_status == "AVAILABLE",

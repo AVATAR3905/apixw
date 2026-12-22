@@ -17,7 +17,9 @@ from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import FareObservation, Route
+from packages.statistics.recent_fares import observed_or_demo, recent_since
 
+LOOKBACK_DAYS = 28  # enough days to compare times of day, unless a date is given
 WINDOWS = [
     ("MORNING_0600", 0, 8),
     ("NOON_1200", 8, 15),
@@ -48,11 +50,16 @@ class IntradayVolatilityService:
         if not route:
             return {"error": f"Route {route_code} not found"}
 
-        query = db.query(FareObservation).filter(
+        query = db.query(FareObservation.search_timestamp, FareObservation.base_fare).filter(
+            observed_or_demo(db),
             FareObservation.route_id == route.id,
             FareObservation.availability_status == "AVAILABLE",
             FareObservation.base_fare > 0,
         )
+        if observation_date is None and travel_date is None:
+            since = recent_since(db, days=LOOKBACK_DAYS)
+            if since:
+                query = query.filter(FareObservation.search_timestamp >= since)
         if observation_date:
             query = query.filter(
                 FareObservation.search_timestamp
