@@ -230,6 +230,9 @@ def test_api_endpoints_ota(client, carrier_baseline):
     res_status = client.get("/api/v1/ota/sources-status")
     assert res_status.status_code == 200
     status_data = res_status.json()
-    assert status_data["active_sources_count"] == 7
+    assert len(status_data["sources"]) == 7
+    # Counted from fares really read in the last 24 hours, not assumed.
+    healthy = [s for s in status_data["sources"] if s["real_fares_24h"]]
+    assert status_data["active_sources_count"] == len(healthy)
     assert status_data["carrier_direct_count"] == 4
     assert status_data["ota_count"] == 6

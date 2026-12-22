@@ -376,24 +376,24 @@ export interface OTADispersionRankingResponse {
 export interface MarketBriefingData {
   timestamp: string;
   headline: {
-    index_value: number;
+    index_value: number | null;
     daily_change_pct: number | null;
     weekly_change_pct: number | null;
     monthly_change_pct: number | null;
-    vs_base_pct: number;
-    period_date: string;
+    vs_base_pct: number | null;
+    period_date: string | null;
     anchor_horizon: string;
   };
   carrier_power: {
-    inflation_leader: string;
-    inflation_leader_code: string;
-    inflation_leader_index: number;
-    inflation_leader_change_pct: number;
-    value_leader: string;
-    value_leader_code: string;
-    value_leader_index: number;
-    value_leader_min_fare: number;
-    carrier_spread_pts: number;
+    inflation_leader: string | null;
+    inflation_leader_code: string | null;
+    inflation_leader_index: number | null;
+    inflation_leader_change_pct: number | null;
+    value_leader: string | null;
+    value_leader_code: string | null;
+    value_leader_index: number | null;
+    value_leader_min_fare: number | null;
+    carrier_spread_pts: number | null;
     carriers: Array<{
       carrier_code: string;
       carrier_name: string;
@@ -403,7 +403,7 @@ export interface MarketBriefingData {
     }>;
   };
   volatility: {
-    average_network_spread_pct: number;
+    average_network_spread_pct: number | null;
     active_surge_corridors_count: number;
     monitored_corridors_count: number;
     top_surge_corridors: Array<{
@@ -420,14 +420,14 @@ export interface MarketBriefingData {
     }>;
   };
   lead_time: {
-    surge_multiplier: number;
-    t1_price: number;
-    t7_price: number;
-    t15_price: number;
-    t30_price: number;
-    t45_price: number;
-    t30_savings_pct: number;
-    t45_savings_pct: number;
+    surge_multiplier: number | null;
+    t1_price: number | null;
+    t7_price: number | null;
+    t15_price: number | null;
+    t30_price: number | null;
+    t45_price: number | null;
+    t30_savings_pct: number | null;
+    t45_savings_pct: number | null;
   };
   narrative: {
     retail_context: string;
@@ -436,6 +436,26 @@ export interface MarketBriefingData {
     microstructure: string;
     monetary_policy: string;
   };
+}
+
+export interface ValidationScorecard {
+  status: "NO_OVERLAP" | "TOO_FEW_MONTHS" | "DIRECTIONAL_TRACKING";
+  complete_periods_count: number;
+  required_periods_count: number;
+  metrics: {
+    months_compared: number;
+    months_same_direction: number;
+    directional_accuracy_pct: number | null;
+    pearson_correlation_r: number | null;
+  };
+  comparative_series: Array<{
+    period: string;
+    prototype_rebased: number;
+    mospi_rebased: number;
+    prototype_change_pct: number | null;
+    mospi_change_pct: number | null;
+    complete: boolean;
+  }>;
 }
 
 export interface PolicySignalResponse {
@@ -466,14 +486,15 @@ export interface PolicySignalResponse {
 
 export interface LeadingIndicatorResponse {
   status: "COMPLETED" | "INSUFFICIENT_ALIGNMENT" | string;
-  aligned_weeks: number;
-  required_aligned_weeks: number;
-  lags: Array<{ lag_weeks: number; correlation: number }>;
-  best_lag_weeks: number | null;
+  aligned_months: number;
+  required_aligned_months: number;
+  lags: Array<{ lag_months: number; pearson_r: number }>;
+  best_lag_months: number | null;
+  claim: string | null;
   methodology_disclosure: string;
   benchmark_indicator: string;
   prototype_series: string;
-  prototype_weeks: number;
+  prototype_months: number;
   benchmark_months: number;
 }
 

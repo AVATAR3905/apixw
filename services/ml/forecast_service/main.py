@@ -60,7 +60,7 @@ class ForecastResult:
 
 class ForecastRequest(BaseModel):
     """Request for index forecasting."""
-    series: str = Field("BASE_FARE", pattern="^(BASE_FARE|TOTAL_FARE)$")
+    series: str = Field("BASE_FARE", pattern="^(BASE_FARE|TOTAL_PRICE)$")
     index_type: str = Field("HEADLINE_T15", pattern="^(HEADLINE_T15|SUB_T1|SUB_T7|SUB_T15|SUB_T30|SUB_T45)$")
     history: List[Dict[str, Any]] = Field(..., min_length=10, max_length=100)
     forecast_horizon: int = Field(28, ge=1, le=28)

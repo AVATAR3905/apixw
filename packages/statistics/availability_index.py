@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import FareObservation, Route
+from packages.statistics.recent_fares import observed_or_demo
 
 SCARCITY_BETA = 0.35  # saturation constant: max correction of +35% at full sell-out
 
@@ -53,6 +54,7 @@ class AvailabilityIndexService:
             return {"error": f"Route {route_code} not found"}
 
         query = db.query(FareObservation).filter(
+            observed_or_demo(db),
             FareObservation.route_id == route.id,
             FareObservation.advance_purchase_days == horizon_days,
             FareObservation.base_fare > 0,

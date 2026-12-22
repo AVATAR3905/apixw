@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import IndexValue, Route
+from packages.shared.config import settings
 from packages.statistics.carrier_inflation import CarrierInflationService
 from packages.statistics.volatility import VolatilityService
 from packages.statistics.weights import DGCAWeightEngine
@@ -39,7 +40,7 @@ class ObservatoryMatrixSerializer:
         if latest:
             return {
                 "name": "National Laspeyres Headline Index (T+15 Anchor)",
-                "base_period": "2026-08-01 = 100.0",
+                "base_period": f"{settings.BASE_PERIOD} = 100.0",
                 "current_index": round(latest.index_value, 2),
                 "daily_change_pct": latest.daily_change_pct or 0.0,
                 "weekly_change_pct": latest.weekly_change_pct or 0.0,
@@ -51,7 +52,7 @@ class ObservatoryMatrixSerializer:
 
         return {
             "name": "National Laspeyres Headline Index (T+15 Anchor)",
-            "base_period": "2026-08-01 = 100.0",
+            "base_period": f"{settings.BASE_PERIOD} = 100.0",
             "current_index": 100.0,
             "daily_change_pct": 0.0,
             "weekly_change_pct": 0.0,

@@ -34,10 +34,11 @@ from packages.schemas.models import (
     Route,
     ValidationResult,
 )
+from packages.shared.config import settings
 
 logger = logging.getLogger(__name__)
 
-BASE_PERIOD = datetime.date(2026, 8, 1)
+BASE_PERIOD = datetime.date.fromisoformat(settings.BASE_PERIOD)
 HEADLINE_LEAD = 15
 DEFAULT_CSV = "data/reference/dgca_monthly_fares.csv"
 

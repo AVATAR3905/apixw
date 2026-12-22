@@ -10,7 +10,9 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import Airline, CarrierIndex, FareObservation, Route, RouteWeight
+from packages.shared.config import settings
 from packages.statistics.estimators import available_fares
+from packages.statistics.recent_fares import observed_or_demo
 from packages.statistics.weights import DGCAWeightEngine
 
 
@@ -44,10 +46,12 @@ class CarrierInflationService:
         routes = db.query(Route).filter(Route.active).all()
         carrier_prices: Dict[str, float] = {}
 
+        usable = observed_or_demo(db, observation_date)
         for route in routes:
             obs = (
                 db.query(FareObservation)
                 .filter(
+                    usable,
                     FareObservation.route_id == route.id,
                     FareObservation.airline_id == airline.id,
                     FareObservation.search_timestamp
@@ -85,7 +89,7 @@ class CarrierInflationService:
         Calculates and persists Laspeyres carrier indices for all active airlines.
         """
         if base_date is None:
-            base_date = datetime.date(2026, 8, 1)
+            base_date = datetime.date.fromisoformat(settings.BASE_PERIOD)
 
         raw_weights = DGCAWeightEngine.get_active_weights(db, target_date=observation_date)
         if not raw_weights:

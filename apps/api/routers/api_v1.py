@@ -7,8 +7,10 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from apps.api.write_access import require_write_access
 from database.session import get_db
 from packages.schemas.models import (
     Airline,
@@ -20,18 +22,22 @@ from packages.schemas.models import (
     Source,
     SourceCorrelation,
 )
+from packages.shared.config import settings
 from packages.shared.time_utils import utcnow
 from packages.statistics.carrier_inflation import CarrierInflationService
 from packages.statistics.estimators import available_fares
+from packages.statistics.recent_fares import observed_or_demo, recent_since
 from packages.statistics.source_correlation import SourceCorrelationTracker
 from packages.statistics.source_pair_auditor import SourcePairAuditor
 from packages.statistics.volatility import VolatilityService
 from packages.statistics.weights import DGCAWeightEngine
 from services.collectors.health_service import CollectorHealthService
 from services.ml.ensemble import (
+    NO_USABLE_HISTORY,
     EnsembleForecaster,
     get_all_historical_data,
     get_historical_index_data,
+    usable_history,
 )
 from services.ml.forecast_accuracy import (
     ForecastAccuracySummary,
@@ -121,7 +127,7 @@ def invalidate_endpoint_cache(endpoint: str) -> int:
 class DailyIndexItem(BaseModel):
     date: str = Field(..., description="Observation date (ISO-8601)", examples=["2026-09-04"])
     index_value: float = Field(
-        ..., description="APIX-2.0 Laspeyres Price Index (Base 2026-08-01 = 100.00)", examples=[110.36]
+        ..., description="APIX-2.0 Laspeyres Price Index (base period = 100.00)", examples=[110.36]
     )
     daily_change_pct: Optional[float] = Field(
         None, description="24-hour rate of change (%)", examples=[0.25]
@@ -384,6 +390,9 @@ def get_current_index(
         "coverage_rate": latest.coverage_rate,
         "is_low_coverage": latest.is_low_coverage,
         "period_start": latest.period_start.isoformat(),
+        # The latest value stays up when a day has too few real fares to publish
+        # one, so say how old it is.
+        "age_days": (utcnow().date() - latest.period_start).days,
         "active_version": latest.methodology_version,
         # NSO-standard uncertainty: bootstrap SE + percentile CI around index_value
         "standard_error": latest.standard_error,
@@ -616,8 +625,10 @@ def get_monthly_aggregated_indices(
     response_model=ForecastResponse,
     tags=["Forecasting"],
     summary="Probabilistic Index Forecast (Next 28 Days)",
-    description="Returns ensemble forecast (TimesFM + LightGBM + Statistical) with P10/P25/P50/P75/P90 "
-                "prediction intervals for the next 28 days. Combines observed history with ML forecasting."
+    description="Returns a forecast with P10/P25/P50/P75/P90 "
+                "prediction intervals for the next 28 days. `model_versions` and `ensemble_weights` list "
+                "only the models that produced it: the statistical model (STL + ARIMA) always, and "
+                "TimesFM or LightGBM where they are installed."
 )
 def get_index_forecast(
     series: str = Query("BASE_FARE", pattern="^(BASE_FARE|TOTAL_PRICE)$"),
@@ -630,16 +641,14 @@ def get_index_forecast(
     Generate probabilistic forecast for a specific index series and type.
 
     Returns P10/P25/P50/P75/P90 prediction intervals for each day in the forecast horizon.
-    Ensemble combines: TimesFM 2.5 (50%), LightGBM with conformal intervals (35%), Statistical STL+ARIMA (15%).
+    TimesFM, LightGBM and STL+ARIMA are weighted 50/35/15, rescaled to the models that ran.
     """
     # Get historical data
     history = get_historical_index_data(db, series, index_type, history_days)
 
-    if len(history) < 10:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Insufficient historical data: {len(history)} points (minimum 10 required)"
-        )
+    history = usable_history(history)
+    if not history:
+        raise HTTPException(status_code=400, detail=NO_USABLE_HISTORY)
 
     # Generate ensemble forecast
     forecaster = EnsembleForecaster()
@@ -711,11 +720,11 @@ def get_all_forecasts(
     for series, idx_types in all_history.items():
         filtered[series] = {}
         for idx_type, history in idx_types.items():
-            if len(history) >= 10:
-                filtered[series][idx_type] = history
+            if usable := usable_history(history):
+                filtered[series][idx_type] = usable
 
     if not any(filtered.values()):
-        raise HTTPException(status_code=400, detail="No series with sufficient historical data")
+        raise HTTPException(status_code=400, detail=NO_USABLE_HISTORY)
 
     # Generate all forecasts
     forecaster = EnsembleForecaster()
@@ -800,12 +809,13 @@ def get_history_and_forecast(
     # Get history
     history = get_historical_index_data(db, series, index_type, history_days)
 
-    if len(history) < 10:
-        raise HTTPException(status_code=400, detail="Insufficient historical data")
+    recent = usable_history(history)
+    if not recent:
+        raise HTTPException(status_code=400, detail=NO_USABLE_HISTORY)
 
     # Generate forecast
     forecaster = EnsembleForecaster()
-    forecast = forecaster.forecast(series, index_type, history, horizon)
+    forecast = forecaster.forecast(series, index_type, recent, horizon)
 
     # Format history
     history_formatted = [
@@ -1239,6 +1249,7 @@ def get_live_quotes(
 @router.post(
     "/collection/run",
     tags=["Live Scraper Pipeline"],
+    dependencies=[Depends(require_write_access)],
     summary="Trigger Real-World Scraper Ingestion Cycle",
     description="Triggers the production dual-feed collection engine across monitored corridors and horizons. Captures live quotes, reconciles discrepancies, persists authentic records to the database, and recalculates indices.",
 )
@@ -1293,21 +1304,30 @@ def get_lead_time_analytics(route_code: str = Query("DEL-BOM"), db: Session = De
         (1, "T+1", "Departure Eve"),
     ]
 
+    # The last week: "how much more does it cost to book late" is about today's prices.
+    since = recent_since(db, days=7)
+    recent = (
+        db.query(
+            FareObservation.airline_id,
+            FareObservation.advance_purchase_days,
+            FareObservation.base_fare,
+        )
+        .filter(
+            observed_or_demo(db),
+            FareObservation.route_id == route.id,
+            FareObservation.search_timestamp >= since,
+            FareObservation.availability_status == "AVAILABLE",
+            FareObservation.base_fare > 0,
+        )
+        .all()
+        if since
+        else []
+    )
+
     curve = []
     for days, hor_code, label in horizons:
-        obs = (
-            db.query(FareObservation)
-            .filter(
-                FareObservation.route_id == route.id,
-                FareObservation.advance_purchase_days == days,
-            )
-            .all()
-        )
-        if obs:
-            fares = sorted([o.base_fare for o in obs if o.base_fare > 0])
-            price = fares[len(fares) // 2] if fares else None
-        else:
-            price = None
+        fares = sorted(o.base_fare for o in recent if o.advance_purchase_days == days)
+        price = fares[len(fares) // 2] if fares else None
 
         curve.append(
             {
@@ -1324,9 +1344,8 @@ def get_lead_time_analytics(route_code: str = Query("DEL-BOM"), db: Session = De
 
     # Carrier escalations
     airlines = {a.id: a.code for a in db.query(Airline).all()}
-    carrier_obs = db.query(FareObservation).filter(FareObservation.route_id == route.id).all()
     carrier_horizons = {}
-    for o in carrier_obs:
+    for o in recent:
         code = airlines.get(o.airline_id)
         if not code:
             continue
@@ -1334,8 +1353,7 @@ def get_lead_time_analytics(route_code: str = Query("DEL-BOM"), db: Session = De
             carrier_horizons[code] = {}
         if o.advance_purchase_days not in carrier_horizons[code]:
             carrier_horizons[code][o.advance_purchase_days] = []
-        if o.base_fare and o.base_fare > 0:
-            carrier_horizons[code][o.advance_purchase_days].append(o.base_fare)
+        carrier_horizons[code][o.advance_purchase_days].append(o.base_fare)
 
     carrier_escalations = []
     for code, hdict in carrier_horizons.items():
@@ -1357,20 +1375,10 @@ def get_lead_time_analytics(route_code: str = Query("DEL-BOM"), db: Session = De
 
 @router.get("/validation", tags=["Corridor Intelligence"])
 def get_validation_scorecard(db: Session = Depends(get_db)):
-    """Returns MoSPI CPI airfare benchmark directional co-movement metrics and series."""
+    """Compares the monthly index with MoSPI's official domestic airfare CPI."""
     from packages.statistics.benchmark_matcher import BenchmarkMatcherService
 
-    # Check if benchmark records exist, if not ingest
-    benchmarks = BenchmarkMatcherService.get_benchmark_series(db)
-    if not benchmarks:
-        BenchmarkMatcherService.ingest_mospi_benchmark_csv(db)
-        benchmarks = BenchmarkMatcherService.get_benchmark_series(db)
-
-    # Calculate scorecard
-    return BenchmarkMatcherService.calculate_directional_co_movement(
-        prototype_monthly=[],
-        mospi_monthly=benchmarks,
-    )
+    return BenchmarkMatcherService.scorecard(db)
 
 
 @router.get("/validation/dgca", tags=["Corridor Intelligence"])
@@ -1412,18 +1420,17 @@ def get_quality_monitor(db: Session = Depends(get_db)):
     total = real_count + synth_count
     real_pct = round((real_count / total * 100), 1) if total > 0 else 0.0
 
-    scores = [
-        o[0]
-        for o in db.query(FareObservation.quality_score)
-        .filter(FareObservation.quality_score.isnot(None))
-        .all()
-    ]
-    if scores:
-        n_scores = len(scores)
-        b_90_100 = sum(1 for s in scores if s >= 90) / n_scores * 100
-        b_70_89 = sum(1 for s in scores if 70 <= s < 90) / n_scores * 100
-        b_50_69 = sum(1 for s in scores if 50 <= s < 70) / n_scores * 100
-        b_0_49 = sum(1 for s in scores if s < 50) / n_scores * 100
+    # Counted by the database: fetching every score took over 20 seconds.
+    score = FareObservation.quality_score
+    n_scores, *in_brackets = db.query(
+        func.count(score),
+        *(
+            func.count(score).filter(score >= low, score < high)
+            for low, high in ((90, 1000), (70, 90), (50, 70), (-1000, 50))
+        ),
+    ).one()
+    if n_scores:
+        b_90_100, b_70_89, b_50_69, b_0_49 = (n / n_scores * 100 for n in in_brackets)
         score_dist = [
             {"bracket": "90-100 (ACCEPT)", "percentage": round(b_90_100, 1)},
             {"bracket": "70-89 (ACCEPT_WARNING)", "percentage": round(b_70_89, 1)},
@@ -1590,7 +1597,11 @@ def get_source_pair_validation(
     }
 
 
-@router.post("/ota/source-pair-audit", tags=["Multi-OTA & Carrier Pricing"])
+@router.post(
+    "/ota/source-pair-audit",
+    tags=["Multi-OTA & Carrier Pricing"],
+    dependencies=[Depends(require_write_access)],
+)
 def run_source_pair_audit(
     route_code: str = Query("DEL-BOM", examples=["DEL-BOM", "BLR-DEL"]),
     advance_days: int = Query(15, ge=1, le=45, examples=[15, 30]),
@@ -1672,7 +1683,11 @@ def get_source_correlation(
     }
 
 
-@router.post("/validation/compute-source-correlation", tags=["Multi-OTA & Carrier Pricing"])
+@router.post(
+    "/validation/compute-source-correlation",
+    tags=["Multi-OTA & Carrier Pricing"],
+    dependencies=[Depends(require_write_access)],
+)
 def compute_source_correlation(
     route_code: Optional[str] = Query(None, examples=["DEL-BOM"]),
     horizon: int = Query(15, ge=1, le=45, examples=[15]),
@@ -1689,7 +1704,11 @@ def compute_source_correlation(
     )
 
 
-@router.post("/live/collect", tags=["Live Scraper Pipeline"])
+@router.post(
+    "/live/collect",
+    tags=["Live Scraper Pipeline"],
+    dependencies=[Depends(require_write_access)],
+)
 def trigger_live_collection(
     route_code: str = Query("DEL-BOM"),
     advance_days: int = Query(7),
@@ -1710,7 +1729,11 @@ def trigger_live_collection(
     }
 
 
-@router.post("/collection/trigger-cycle", tags=["Live Scraper Pipeline"])
+@router.post(
+    "/collection/trigger-cycle",
+    tags=["Live Scraper Pipeline"],
+    dependencies=[Depends(require_write_access)],
+)
 def trigger_full_collection_cycle(db: Session = Depends(get_db)):
     """
     Triggers complete scheduled collection cycle across all 10 corridors x 5 horizons (50 jobs)
@@ -1751,7 +1774,7 @@ def get_methodology_spec(db: Session = Depends(get_db)):
     return {
         "version": "APIX-2.0",
         "name": "India Airfare Price Observatory (Modified Laspeyres with Fare-Mix Protection & T+15 Anchor)",
-        "base_period": "2026-08-01 = 100",
+        "base_period": f"{settings.BASE_PERIOD} = 100",
         "anchor_window": "T+15 (Two-Week Advance Purchase)",
         "formula": "I_t = 100 * sum(w_j * (P_{j,t,T+15} / P_{j,0,T+15}))",
         "estimator": "Lowest available non-refundable Economy fare per scheduled carrier, median across carriers",
@@ -1892,7 +1915,11 @@ def get_anomaly_events(
     }
 
 
-@router.post("/analytics/run-anomaly-detection", tags=["Statistical Analytics"])
+@router.post(
+    "/analytics/run-anomaly-detection",
+    tags=["Statistical Analytics"],
+    dependencies=[Depends(require_write_access)],
+)
 def run_anomaly_detection(
     series: str = Query("BASE_FARE", pattern="^(BASE_FARE|TOTAL_PRICE)$"),
     window_days: int = Query(28, ge=7, le=90),
@@ -1938,19 +1965,17 @@ def get_policy_signal(
 @router.get(
     "/analytics/leading-indicator",
     tags=["Governance & Policy Intelligence"],
-    summary="Billion-Prices Lead-Lag vs Official CPI",
-    description="Billion Prices Project (IMF / Harvard PriceStats) methodology for India: "
-    "Pearson-r and directional accuracy at 1, 2, 3, 4-week lags between the prototype index "
-    "and official MoSPI CPI airfare — returning the leading-indicator claim.",
+    summary="Lead-Lag vs Official Airfare CPI",
+    description="Month-on-month changes of this index against MoSPI's airfare CPI, 0 to 2 months "
+    "later. Reports nothing until 12 complete months are shared.",
 )
 def get_leading_indicator(
-    max_days: int = Query(180, ge=42, le=730),
-    indicator: str = Query("CPI_PASSENGER_TRANSPORT_SERVICES"),
+    indicator: str = Query("CPI_AIRFARE_DOMESTIC_2024"),
     db: Session = Depends(get_db),
 ):
     from packages.statistics.leading_indicator import LeadingIndicatorService
 
-    return LeadingIndicatorService.get_leading_indicator(db, max_days=max_days, indicator=indicator)
+    return LeadingIndicatorService.get_leading_indicator(db, indicator=indicator)
 
 
 @router.get(

@@ -13,10 +13,11 @@ import datetime
 
 from database.seeds.seed_routes_airlines import seed_reference_data
 from database.session import SessionLocal, init_db
-from packages.statistics.benchmark_matcher import BenchmarkMatcherService
+from packages.statistics.benchmark_matcher import load_reference_csv
 from packages.statistics.fuel_context import ATFContextService
 from packages.statistics.weights import DGCAWeightEngine
 from services.index_engine.calculator_service import DailyIndexCalculatorService
+from services.reference.mospi_cpi import store_airfare_cpi
 from services.synthetic_generator import SyntheticFareGenerator
 
 
@@ -69,7 +70,8 @@ def run_full_seed_pipeline():
 
         # 6. Ingest benchmarks & fuel series
         print("[6/6] Ingesting official MoSPI CPI benchmark and ATF fuel series...")
-        mospi_recs = BenchmarkMatcherService.ingest_mospi_benchmark_csv(db)
+        mospi_recs = load_reference_csv()
+        store_airfare_cpi(db, mospi_recs)
         fuel_recs = ATFContextService.ingest_atf_data(db)
         tax_recs = ATFContextService.ingest_tax_data(db)
         print(f"      -> Ingested {len(mospi_recs)} MoSPI CPI monthly records")

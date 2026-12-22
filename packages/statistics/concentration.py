@@ -13,6 +13,7 @@ import numpy as np
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import FareObservation, Route
+from packages.statistics.recent_fares import observed_or_demo
 
 HHI_MODERATE = 1500.0  # CCI / DOJ horizontal-merger guidepost
 HHI_HIGH = 2500.0
@@ -51,6 +52,7 @@ class ConcentrationService:
         query = (
             db.query(FareObservation.airline_id, FareObservation.base_fare)
             .filter(
+                observed_or_demo(db),
                 FareObservation.route_id == route.id,
                 FareObservation.advance_purchase_days == horizon_days,
                 FareObservation.availability_status == "AVAILABLE",

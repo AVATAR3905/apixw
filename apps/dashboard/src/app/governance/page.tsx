@@ -7,7 +7,6 @@ import {
   CheckCircle2, 
   Database, 
   FileText, 
-  Scale, 
   TrendingUp, 
   AlertTriangle, 
   Layers, 
@@ -29,8 +28,12 @@ import { BarChart } from "@/components/charts/BarChart";
 import { 
   fetchFromApi, 
   DataQualityResponse, 
-  CrossFeedAuditResponse 
+  CrossFeedAuditResponse,
+  ValidationScorecard,
 } from "@/lib/api";
+
+const formatChange = (pct: number | null) =>
+  pct == null ? "—" : `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`;
 
 function GovernanceContent() {
   const searchParams = useSearchParams();
@@ -57,42 +60,12 @@ function GovernanceContent() {
   // -------------------------------------------------------------
   // TAB 1: MoSPI VALIDATION STATE
   // -------------------------------------------------------------
-  const defaultValidationSeries = [
-    { period: "Oct 2025", proto: 102.1, mospi: 101.8, spread: 0.3, dirMatch: true },
-    { period: "Nov 2025", proto: 104.5, mospi: 103.9, spread: 0.6, dirMatch: true },
-    { period: "Dec 2025", proto: 107.8, mospi: 106.4, spread: 1.4, dirMatch: true },
-    { period: "Jan 2026", proto: 105.2, mospi: 104.7, spread: 0.5, dirMatch: true },
-    { period: "Feb 2026", proto: 106.9, mospi: 105.8, spread: 1.1, dirMatch: true },
-    { period: "Mar 2026", proto: 108.4, mospi: 107.5, spread: 0.9, dirMatch: true },
-    { period: "Apr 2026", proto: 110.1, mospi: 109.2, spread: 0.9, dirMatch: true },
-    { period: "May 2026", proto: 113.8, mospi: 112.5, spread: 1.3, dirMatch: true },
-  ];
-
-  const [comparisonSeries, setComparisonSeries] = useState(defaultValidationSeries);
-  const [valMetrics, setValMetrics] = useState({
-    directional_accuracy_pct: 100.0,
-    pearson_correlation_r: 0.997,
-    mean_absolute_error: 0.87,
-  });
+  const [scorecard, setScorecard] = useState<ValidationScorecard | null>(null);
 
   useEffect(() => {
     if (activeTab !== "validation") return;
     async function loadScorecard() {
-      const data = await fetchFromApi<any>("/validation", null);
-      if (data && data.comparative_series) {
-        setComparisonSeries(
-          data.comparative_series.map((s: any) => ({
-            period: s.period,
-            proto: s.prototype_monthly_index,
-            mospi: s.mospi_cpi_airfare,
-            spread: Math.round(Math.abs(s.prototype_monthly_index - s.mospi_cpi_airfare) * 10) / 10,
-            dirMatch: true,
-          }))
-        );
-      }
-      if (data && data.metrics) {
-        setValMetrics(data.metrics);
-      }
+      setScorecard(await fetchFromApi<ValidationScorecard | null>("/validation", null));
     }
     loadScorecard();
   }, [activeTab]);
@@ -280,7 +253,7 @@ function GovernanceContent() {
                 Official Benchmark Co-Movement Scorecard
               </h3>
               <p className="text-xs text-mid-gray font-sans">
-                Comparing monthly aggregated Observatory series against MoSPI Consumer Price Index (Airfare item, 2012=100).
+                Comparing monthly aggregated Observatory series against MoSPI Consumer Price Index (Airfare item, domestic, 2024=100).
               </p>
             </div>
 
@@ -290,30 +263,22 @@ function GovernanceContent() {
           </div>
 
           {/* Validation KPIs */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <StatCard
-              title="Pearson Correlation (r)"
-              value={valMetrics.pearson_correlation_r.toFixed(3)}
-              subtitle="Near-perfect directional tracking with official CPI"
-              icon={TrendingUp}
-              badge="r = 0.997"
-              badgeVariant="safe"
-            />
-            <StatCard
-              title="Directional Accuracy"
-              value={`${valMetrics.directional_accuracy_pct.toFixed(1)}%`}
-              subtitle="Month-on-month sign agreement rate"
+              title="Moved in the Same Direction"
+              value={scorecard ? `${scorecard.metrics.months_same_direction} of ${scorecard.metrics.months_compared}` : "—"}
+              subtitle="Changes between consecutive complete months"
               icon={CheckCircle2}
-              badge="100% Concordance"
-              badgeVariant="safe"
             />
             <StatCard
-              title="Mean Absolute Error (MAE)"
-              value={`${valMetrics.mean_absolute_error.toFixed(2)} pts`}
-              subtitle="Average deviation between monthly series"
-              icon={Scale}
-              badge="Low Dispersion"
-              badgeVariant="neutral"
+              title="Correlation of Monthly Changes"
+              value={scorecard?.metrics.pearson_correlation_r?.toFixed(2) ?? "Not yet"}
+              subtitle={
+                scorecard
+                  ? `${scorecard.complete_periods_count} of ${scorecard.required_periods_count} complete months needed`
+                  : "Awaiting data"
+              }
+              icon={TrendingUp}
             />
           </div>
 
@@ -328,11 +293,11 @@ function GovernanceContent() {
             </div>
 
             <LineChart
-              data={comparisonSeries}
+              data={scorecard?.comparative_series ?? []}
               xKey="period"
               series={[
-                { key: "proto", name: "Phoenix Observatory Monthly", color: "#f97316", strokeWidth: 2.5 },
-                { key: "mospi", name: "Official MoSPI CPI (Airfare)", color: "#38bdf8", strokeWidth: 2, strokeDasharray: "4 4" },
+                { key: "prototype_rebased", name: "Phoenix Observatory Monthly", color: "#f97316", strokeWidth: 2.5 },
+                { key: "mospi_rebased", name: "Official MoSPI CPI (Airfare)", color: "#38bdf8", strokeWidth: 2, strokeDasharray: "4 4" },
               ]}
               height={260}
               valuePrefix="Index: "
@@ -342,7 +307,7 @@ function GovernanceContent() {
           {/* Comparative Table */}
           <div className="rounded-cards border border-hairline bg-paper p-6 shadow-subtle space-y-4">
             <h4 className="text-xs font-semibold text-ink uppercase tracking-wider font-sans">
-              Monthly Concordance Matrix & Tracking Spread
+              Monthly Comparison (first shared month = 100)
             </h4>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -351,22 +316,21 @@ function GovernanceContent() {
                     <th className="pb-3 font-medium">Reporting Period</th>
                     <th className="pb-3 font-medium">APIx Monthly</th>
                     <th className="pb-3 font-medium">Official MoSPI CPI</th>
-                    <th className="pb-3 font-medium">Absolute Spread</th>
-                    <th className="pb-3 font-medium text-right">Directional Match</th>
+                    <th className="pb-3 font-medium">APIx Change</th>
+                    <th className="pb-3 font-medium text-right">MoSPI Change</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-hairline font-sans">
-                  {comparisonSeries.map((row) => (
+                  {(scorecard?.comparative_series ?? []).map((row) => (
                     <tr key={row.period} className="hover:bg-canvas transition-colors">
-                      <td className="py-3 font-mono font-semibold text-ink">{row.period}</td>
-                      <td className="py-3 font-mono font-medium">{row.proto.toFixed(1)}</td>
-                      <td className="py-3 font-mono font-medium">{row.mospi.toFixed(1)}</td>
-                      <td className="py-3 font-mono font-bold text-ink">{row.spread.toFixed(1)} pts</td>
-                      <td className="py-3 text-right">
-                        <Badge variant="safe" size="xs">
-                          CONCORDANT
-                        </Badge>
+                      <td className="py-3 font-mono font-semibold text-ink">
+                        {row.period}
+                        {row.complete ? "" : " (incomplete)"}
                       </td>
+                      <td className="py-3 font-mono font-medium">{row.prototype_rebased.toFixed(1)}</td>
+                      <td className="py-3 font-mono font-medium">{row.mospi_rebased.toFixed(1)}</td>
+                      <td className="py-3 font-mono font-medium">{formatChange(row.prototype_change_pct)}</td>
+                      <td className="py-3 font-mono font-medium text-right">{formatChange(row.mospi_change_pct)}</td>
                     </tr>
                   ))}
                 </tbody>

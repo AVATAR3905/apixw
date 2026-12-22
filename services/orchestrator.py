@@ -23,6 +23,7 @@ import yaml
 
 from database.session import SessionLocal
 from packages.schemas.models import Route
+from packages.shared.config import settings
 from services.collectors.ota.multi_source_orchestrator import MultiSourceFlightOrchestrator
 from services.index_engine.calculator_service import DailyIndexCalculatorService
 from services.ml.ensemble import EnsembleForecaster, get_all_historical_data
@@ -153,7 +154,12 @@ class APIXOrchestrator:
                 start_date, end_date = historical_range
                 logger.info(f"Computing historical index range: {start_date} to {end_date}")
                 records_created = DailyIndexCalculatorService.compute_historical_index_range(
-                    db, start_date, end_date, persist=True
+                    db,
+                    start_date,
+                    end_date,
+                    persist=True,
+                    # Not start_date: that would reset the index to 100 on that day.
+                    base_date=base_date or datetime.date.fromisoformat(settings.BASE_PERIOD),
                 )
                 logger.info(f"Created {records_created} historical index records")
             else:
@@ -161,7 +167,7 @@ class APIXOrchestrator:
                 if observation_date is None:
                     observation_date = datetime.date.today()
                 if base_date is None:
-                    base_date = datetime.date(2026, 8, 1)
+                    base_date = datetime.date.fromisoformat(settings.BASE_PERIOD)
 
                 logger.info(f"Calculating daily index for {observation_date} (base: {base_date})")
                 records = DailyIndexCalculatorService.calculate_day_indices(

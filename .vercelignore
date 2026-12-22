@@ -1,7 +1,7 @@
 apps/dashboard
 tests
 docs
-data
+data/raw
 logs
 models
 scripts

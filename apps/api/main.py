@@ -1,9 +1,12 @@
+import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import InterfaceError, OperationalError
 from starlette.types import Scope
 
 from apps.api.middleware.api_key_auth import APIKeyAuthMiddleware
@@ -17,6 +20,7 @@ from database.session import init_db
 from packages.shared.config import settings
 from services.scheduler.collection_scheduler import CollectionScheduler
 
+logger = logging.getLogger(__name__)
 scheduler = CollectionScheduler()
 
 
@@ -58,7 +62,8 @@ async def lifespan(app: FastAPI):
         init_db()
         print("[*] Database schema synchronized (incl. additive migrations).")
     except Exception as e:
-        print(f"[!] Warning: Database schema sync exception: {e}")
+        # Type only: the driver's message contains the database host.
+        print(f"[!] Warning: Database schema sync failed: {type(e).__name__}")
     yield
     # Shutdown
     scheduler.stop()
@@ -88,7 +93,7 @@ openapi_tags = [
     },
     {
         "name": "Governance & Policy Intelligence",
-        "description": "RBI MPC policy-transmission classifier, Billion-Prices lead-lag vs official CPI, "
+        "description": "RBI MPC policy-transmission classifier, monthly lead-lag vs the official airfare CPI, "
         "explainable anomaly alerts, carrier HHI competition monitoring, intraday pricing volatility "
         "index, availability-adjusted index, and UDAN route affordability — the Observatory's "
         "policy-instrument layer for MoSPI evaluators, RBI monetary policy, and CCI competition.",
@@ -124,11 +129,11 @@ The **India Airfare Price Observatory** is an institutional econometric platform
 * **`GET /api/v1/corridors/{pair}`**: Deep-dive corridor intelligence and 5-part fee decomposition.
 * **`GET /api/v1/corridors`**: Overview of all 10 monitored domestic corridors.
 * **`GET /api/v1/quotes/live`**: Live verified quotes stream with authentic source badges & timestamps.
-* **`POST /api/v1/collection/run`**: Trigger real scraper ingestion across routes & horizons.
+* **`POST /api/v1/collection/run`**: Start a collection (needs an API key on the public site).
 
 #### Econometric Methodology
 * **Formula**: Fixed-Base Laspeyres Price Index ($I_t = \frac{\sum P_t \cdot Q_0}{\sum P_0 \cdot Q_0} \times 100$)
-* **Base Period**: August 1, 2026 ($I_0 = 100.00$)
+* **Base Period**: see `base_period` at `/` ($I_0 = 100.00$)
 * **Anchor Horizon**: Departure minus 15 days ($T+15$)
 * **Passenger Weights**: Official DGCA City-Pair Traffic Statistics (DGCA_2026_V1)
 
@@ -139,7 +144,7 @@ The **India Airfare Price Observatory** is an institutional econometric platform
 
 #### Governance & Policy Intelligence (RBI MPC / CCI / MoCA layer)
 * **`GET /api/v1/analytics/policy-signal`** — Transient vs Structural fare-elevation classifier with a one-line monetary-policy readout.
-* **`GET /api/v1/analytics/leading-indicator`** — Billion-Prices lead-lag (1-4 week) vs official MoSPI CPI airfare.
+* **`GET /api/v1/analytics/leading-indicator`** — Monthly lead-lag vs the official MoSPI airfare CPI.
 * **`GET /api/v1/analytics/alerts`** — Explainable anomaly feed (ATF / festival / availability / day-of-week correlation).
 * **`GET /api/v1/analytics/concentration`** — Route HHI carrier concentration, CCI-relevant.
 * **`GET /api/v1/analytics/intraday-volatility`** — Coefficient-of-variation index + best-time-to-book signal.
@@ -163,6 +168,19 @@ The **India Airfare Price Observatory** is an institutional econometric platform
     openapi_tags=openapi_tags,
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(OperationalError)
+@app.exception_handler(InterfaceError)
+async def database_unreachable(request: Request, exc: Exception) -> JSONResponse:
+    """Say that the data is briefly unavailable instead of failing with a bare 500."""
+    logger.error("Database error on %s: %s", request.url.path, type(exc).__name__)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The database did not answer. Please try again in a minute."},
+        headers={"Retry-After": "60"},
+    )
+
 
 # Rate limiting middleware
 app.add_middleware(RateLimitMiddleware, requests_per_minute=120)

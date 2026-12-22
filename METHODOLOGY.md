@@ -21,7 +21,10 @@ Where:
 - $P_{j,t,T+15}$: **Jevons cell mean** — the geometric mean of carrier-level lowest basic
   economy fares on route corridor $j$ on observation date $t$ anchored at **$T+15$** advance
   purchase (elementary aggregate, see §1.1).
-- $P_{j,0,T+15}$: Base period representative airfare on route corridor $j$ (Base Period: August 1, 2026 = 100.00).
+- $P_{j,0,T+15}$: Base period representative airfare on route corridor $j$ (Base Period: `BASE_PERIOD` in `packages/shared/config.py`, now August 1, 2026 = 100.00).
+  **Known problem:** the stored fares for August 2026 are demo data, so the current base is not an observed
+  price level and "100" has no real-world meaning yet. See
+  "Correct the index history" in `RESTART.md`.
 - $M$: Number of monitored corridors in the basket ($M=10$).
 
 ### 1.1 Elementary Aggregates: Jevons Geometric Mean (IMF CPI Manual 2020, Ch.10)
@@ -154,11 +157,18 @@ window, so DHM now carries the larger of the two small weights.
 
 ## 4. Directional Co-Movement & MoSPI Validation
 
-- **Directional Accuracy:** Measures month-over-month price movement concordance:
-  $$\text{Directional Accuracy} = \frac{1}{N} \sum_{t=1}^N \mathbf{1}(\text{sign}(\Delta \text{Prototype}_t) == \text{sign}(\Delta \text{MoSPI}_t)) \times 100\%$$
-- **Pearson Correlation ($r$):** Evaluates linear co-movement independent of base year scaling differences.
-- **Methodological Disclosure:** High-frequency search quotes measure forward-looking expectations across 5 lead-time windows, whereas MoSPI CPI reflects retrospective survey collection on fixed routes and dates. Co-movement indicates alignment with broader macroeconomic inflation trends. MoSPI does not publish a standalone domestic-airfare-only CPI sub-index; the benchmark used is item 07.3 "Passenger transport services" (Combined, 2024=100) -- a composite across rail/air/road fares, not air fare alone.
-- **Current real-data status:** MoSPI's 2024=100 series (`data/reference/mospi_cpi_benchmark.csv`) is transcribed from real Press Release PDFs and currently covers Jan-Jul 2026 (one gap month, May). The prototype's own operating history starts 2026-08-01, so **there is presently no real overlapping month** between the two series -- `GET /api/v1/validation` honestly reports `status=INSUFFICIENT_REAL_OVERLAP` with `is_live_computation=false` and an illustrative reference scorecard (not a live $r$), rather than fabricating a correlation. This will become a genuine computation automatically once both series accumulate 3+ overlapping months (MoSPI publishes with a 5-6 week lag, so August 2026's release is expected in October 2026).
+- **Benchmark:** MoSPI's CPI item "Airfare" (07.3.3.1.2.01, passenger transport by air, domestic; All India, Combined, 2024=100), read from MoSPI's open API on every collection run. MoSPI publishes a month around the 12th of the next one.
+- **Compared series:** the monthly mean of the daily TOTAL_PRICE headline, because a consumer price index measures what is paid, taxes included.
+- **Complete months:** a month counts when at least 20 days have a published value and average coverage is at least 80%. Other months are shown, but not counted.
+- **Statistics use month-on-month changes, not levels.** Two series that both rise over time have a high correlation of levels even when they are unrelated.
+- **Directional accuracy:** the share of months in which both series moved the same way.
+- **Pearson correlation ($r$)** is reported, with a 95% interval, from 12 complete shared months. With three or four months, unrelated series often show $r > 0.9$.
+- **Alignment alert:** $r$ below 0.8 at each of the last three month-ends.
+- **Disclosure:** MoSPI collects fares by retrospective survey; this index averages daily online quotes for travel 15 days ahead on 10 routes. Levels are not expected to match.
+
+### 4.0 When a national value is published
+
+A national value needs fares on at least 80% of the basket's routes that day (`MINIMUM_ACCEPTABLE_COVERAGE`). Below that no value is published, route-level values are kept, and the last published value stays the latest, with its age in `age_days`. Missing days are never filled with estimates.
 
 ### 4.1 Governance & Policy Intelligence Definitions (v2.2)
 
@@ -168,9 +178,9 @@ window, so DHM now carries the larger of the two small weights.
   simultaneously elevated), ATF co-movement in the trailing window; TRANSIENT evidence = reversal
   within 14 days, festival-calendar alignment, single-carrier. Cumulative evidence score decides
   `STRUCTURAL / TRANSIENT / MIXED / NO_ELEVATION / NO_DATA`.
-- **Lead-lag (Billion-Prices):** Pearson $r$ and directional accuracy of the weekly high-frequency
-  series vs a monthly MoSPI CPI airfare series expanded to weekly, evaluated at lags 0–4 weeks.
-  Zero-variance windows (months not yet updated) are excluded as "no evidence" rather than $r=0$.
+- **Lead-lag:** Pearson $r$ and directional accuracy of month-on-month changes against MoSPI's
+  airfare CPI 0 to 2 months later, from 12 complete shared months. The official series is monthly,
+  so a lead of a few weeks cannot be measured.
 - **HHI carrier concentration:** $HHI = \sum_i s_i^2 \times 10^4$ on observed carrier quote share;
   CCI bands: < 1500 LOW, 1500–2500 MODERATE, > 2500 HIGH.
 - **Intraday volatility:** Coefficient of variation of same-travel-date fares across the four IST

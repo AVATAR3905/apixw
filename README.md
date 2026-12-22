@@ -34,10 +34,10 @@ Unlike traditional retrospective monthly surveys, this observatory captures **hi
 6. **DGCA Passenger Volume Basket:** Weights 10 representative corridors (8 Metro Trunks + 2 Regional Thin Corridors: `DEL-IXS`, `DEL-DHM`) derived from official DGCA city-pair domestic traffic; cross-checked monthly against the DGCA fare benchmark (`/api/v1/validation/dgca`).
 7. **Multi-OTA Governance (v2.1):** Six OTAs (MakeMyTrip, Ixigo, EaseMyTrip, Yatra, Cleartrip, Skyscanner) are feed-tagged (`OTA_AGGREGATOR`) and audited against the carrier-direct reference via source-pair markup audits (`/api/v1/validation/source-pair`) and rolling feed-cohort correlations (`/api/v1/validation/source-correlation`).
 8. **Anomaly Detection & Confidence (v2.1):** IQR + MAD z-score detector with severity classification and escalation persists `anomaly_events` (`/api/v1/analytics/anomalies`); every live index read carries `confidence_score` / `confidence_band` / `outlier_count`.
-9. **Directional Co-Movement Framing:** Evaluates directional co-movement against official MoSPI CPI benchmarks (item 07.3 Passenger transport services, 2024=100). **Honest current status:** MoSPI publishes with a 5-6 week lag, so its latest real month (Jul 2026) doesn't yet overlap the prototype's young operating history (started Aug 2026) — the API reports `status=INSUFFICIENT_REAL_OVERLAP` with a clearly-flagged illustrative reference scorecard (not a live-computed $r$) until enough real overlapping months accumulate.
+9. **Official Benchmark:** Compares the monthly index with MoSPI's own domestic airfare CPI (item 07.3.3.1.2.01 "Airfare", 2024=100), refreshed from MoSPI's open API on every collection run. The two are compared by direction (`/api/v1/validation`); a correlation is only reported from 12 complete shared months.
 10. **ATF Jet Fuel Context:** Contextual overlay (~38% operating cost share) with strict non-causal disclosures accounting for 12–18 month fuel hedging cycles.
-11. **Forecast & Anomaly Extensions:** 28-day (past + future) ensemble fare forecasts (TimesFM 2.5 + LightGBM conformal + STL/ARIMA) and corridor surge/volatility alerts exposed via `/api/v1/forecast/history-and-forecast` and `/api/v1/analytics/volatility`. Every forecast is snapshotted and backtested against realized index values via `/api/v1/forecast/accuracy` (MAE/RMSE/MAPE, P50 hit rate, interval coverage).
-12. **Governance & Policy Intelligence (v2.2):** A dedicated RBI/CCI/MoCA policy layer — Transient-vs-Structural elevation classifier (`/analytics/policy-signal`), Billion-Prices-style lead-lag vs MoSPI CPI (`/analytics/leading-indicator`), explainable anomaly alerts (`/analytics/alerts`), carrier HHI concentration (CCI, `/analytics/concentration`), intraday volatility + best-time-to-book (`/analytics/intraday-volatility`), scarcity-corrected Availability-Adjusted index (`/analytics/availability-adjusted`), and the UDAN affordability monitor (`/analytics/udan`). See [TASKS.md](TASKS.md).
+11. **Forecast & Anomaly Extensions:** 28-day (past + future) fare forecasts (STL/ARIMA; TimesFM 2.5 and LightGBM join in where installed, and each response lists the models that made it) and corridor surge/volatility alerts exposed via `/api/v1/forecast/history-and-forecast` and `/api/v1/analytics/volatility`. Every forecast is snapshotted and backtested against realized index values via `/api/v1/forecast/accuracy` (MAE/RMSE/MAPE, P50 hit rate, interval coverage).
+12. **Governance & Policy Intelligence (v2.2):** A dedicated RBI/CCI/MoCA policy layer — Transient-vs-Structural elevation classifier (`/analytics/policy-signal`), monthly lead-lag vs MoSPI's airfare CPI (`/analytics/leading-indicator`), explainable anomaly alerts (`/analytics/alerts`), carrier HHI concentration (CCI, `/analytics/concentration`), intraday volatility + best-time-to-book (`/analytics/intraday-volatility`), scarcity-corrected Availability-Adjusted index (`/analytics/availability-adjusted`), and the UDAN affordability monitor (`/analytics/udan`). See [TASKS.md](TASKS.md).
 
 ---
 
@@ -72,6 +72,7 @@ cd airfare_analyser
 
 # Install Python dependencies
 pip install -r requirements.txt
+# Optional extras: services/ml/requirements.txt (LightGBM), services/extraction/requirements.txt (local OCR)
 
 # Run production real-world airfare collector
 python -m services.collectors.production_collector
@@ -173,12 +174,11 @@ Being upfront about what is genuinely live vs. still a calibrated stand-in:
   (Aug 2025–Jul 2026) city-pair passenger volumes sourced from DGCA's own Monthly Domestic Air
   Transport Statistics (via the public [Vonter/india-aviation-traffic](https://github.com/Vonter/india-aviation-traffic)
   aggregation), replacing previously fabricated placeholder numbers.
-- **MoSPI CPI benchmark** (`data/reference/mospi_cpi_benchmark.csv`) is now 6 real months
-  (Jan/Feb/Mar/Apr/Jun/Jul 2026) transcribed from MoSPI's official CPI Press Release PDFs on the
-  revised 2024=100 series. MoSPI does not publish a standalone domestic-airfare-only CPI
-  sub-index, so the closest real published series — item **07.3 "Passenger transport services"**
-  (a composite across rail/air/road fares) — is used and disclosed as such, rather than continuing
-  to label fabricated numbers as `CPI_AIRFARE_DOMESTIC`.
+- **MoSPI CPI benchmark** (`data/reference/mospi_cpi_benchmark.csv`) is MoSPI's CPI item
+  **"Airfare"** (07.3.3.1.2.01, passenger transport by air, domestic; All India, Combined,
+  2024=100) from January 2025, read from MoSPI's open API. The file is a fallback for when that
+  API is unreachable. Rows named `CPI_AIRFARE_DOMESTIC` in older databases are made-up values
+  and are not used; the real series is `CPI_AIRFARE_DOMESTIC_2024`.
 
 ---
 

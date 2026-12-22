@@ -4,6 +4,7 @@ import datetime
 
 import pytest
 
+from packages.shared.config import settings
 from services.collectors import carrier_direct_scraper as cds_mod
 from services.collectors.ota import easemytrip_scraper as emt_mod
 from services.collectors.ota import ixigo_scraper as ixigo_mod
@@ -35,6 +36,8 @@ def carrier_baseline(monkeypatch):
             advance_days=advance_days,
         )
 
+    # Generated prices are only passed on in the demo modes.
+    monkeypatch.setattr(settings, "SCRAPE_MODE", "calibrated")
     monkeypatch.setattr(cds_mod.CarrierDirectScraper, "scrape_carrier_corridor", fake)
 
     # Ixigo and EaseMyTrip now drive a real Playwright browser (see

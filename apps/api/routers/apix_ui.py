@@ -38,6 +38,7 @@ from packages.schemas.models import (
     RouteWeight,
 )
 from packages.shared.config import settings
+from packages.statistics.benchmark_matcher import AIRFARE_CPI, MIN_MONTHS_FOR_CORRELATION
 from packages.statistics.estimators import RepresentativePriceEstimator
 
 router = APIRouter(tags=["APIx Viewer"])
@@ -707,12 +708,14 @@ def backtest(
     if method == "median":
         q = session.query(IndexValue).filter(
             IndexValue.index_series == "BASE_FARE",
+            IndexValue.series_type == "HEADLINE",
             IndexValue.index_type == "HEADLINE_T15",
             IndexValue.route_id.is_(None),
         )
     else:
         q = session.query(IndexValue).filter(
             IndexValue.index_series == "TOTAL_PRICE",
+            IndexValue.series_type == "HEADLINE",
             IndexValue.index_type == "HEADLINE_T15",
             IndexValue.route_id.is_(None),
         )
@@ -728,7 +731,9 @@ def backtest(
 
     benchmarks = {
         b.period: b.value
-        for b in session.query(BenchmarkValue).filter(BenchmarkValue.period >= "2025-01").all()
+        for b in session.query(BenchmarkValue)
+        .filter(BenchmarkValue.indicator == AIRFARE_CPI, BenchmarkValue.period >= "2025-01")
+        .all()
     }
 
     apix_months = sorted(apix_monthly)
@@ -749,7 +754,7 @@ def backtest(
         )
 
     correlation: Optional[float] = None
-    if len(common) >= 2:
+    if len(common) >= MIN_MONTHS_FOR_CORRELATION:
         try:
             import statistics as _stat
 
@@ -772,8 +777,8 @@ def backtest(
         apix_months=len(apix_months),
         benchmark_months=len(benchmark_months),
         method=method,
-        benchmark_source="MoSPI CPI Passenger Transport Services (item 07.3, combined rail/air/road -- MoSPI does not publish a standalone domestic-airfare-only index)",
-        benchmark_version="CPI_PASSENGER_TRANSPORT_SERVICES_2026",
+        benchmark_source="MoSPI CPI item 07.3.3.1.2.01, Airfare (domestic), All India Combined, 2024=100",
+        benchmark_version=AIRFARE_CPI,
         base_period_used=base_period or "2026-08",
         apix_base_period_ref=BASE_PERIOD.isoformat(),
         correlation=correlation,

@@ -7,6 +7,7 @@ Implements industry-standard methodologies:
 - IMF/ABS: Jevons geometric mean for elementary indices, chain linking
 """
 import datetime
+import logging
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -18,8 +19,11 @@ from packages.shared.time_utils import utcnow
 from packages.statistics.core_filter import CoreIndexFilter
 from packages.statistics.estimators import RepresentativePriceEstimator
 from packages.statistics.index_engine import AirfareIndexEngine
+from packages.statistics.recent_fares import observed_or_demo
 from packages.statistics.variance import IndexVarianceError, IndexVarianceEstimator
 from packages.statistics.weights import DGCAWeightEngine
+
+logger = logging.getLogger(__name__)
 
 
 class DailyIndexCalculatorService:
@@ -91,10 +95,13 @@ class DailyIndexCalculatorService:
         estimates: Dict[str, Any] = {}
         series_name = "BASE_FARE" if price_field == "base_fare" else "TOTAL_PRICE"
 
+        usable = observed_or_demo(db, observation_date)
+
         for route in routes:
             observations = (
                 db.query(FareObservation)
                 .filter(
+                    usable,
                     FareObservation.route_id == route.id,
                     FareObservation.search_timestamp
                     >= datetime.datetime.combine(observation_date, datetime.time.min),
@@ -291,10 +298,12 @@ class DailyIndexCalculatorService:
         observation_date: datetime.date,
         lead_time: int,
         route_id: Optional[int] = None,
+        series_type: str = "HEADLINE",
     ) -> Optional[float]:
         """Compute 28-day moving average (Skytra methodology)."""
         start_date = observation_date - datetime.timedelta(days=cls.MOVING_AVG_WINDOW - 1)
         query = db.query(IndexValue).filter(
+            IndexValue.series_type == series_type,
             IndexValue.index_series == series_name,
             IndexValue.index_type == index_type,
             IndexValue.lead_time_days == lead_time,
@@ -321,6 +330,7 @@ class DailyIndexCalculatorService:
         lead_time: int,
         current_index: float,
         route_id: Optional[int] = None,
+        series_type: str = "HEADLINE",
     ) -> float:
         """
         Compute index divisor for continuity (Skytra methodology).
@@ -329,6 +339,7 @@ class DailyIndexCalculatorService:
         # Get previous divisor
         prev_date = observation_date - datetime.timedelta(days=1)
         query = db.query(IndexValue).filter(
+            IndexValue.series_type == series_type,
             IndexValue.index_series == series_name,
             IndexValue.index_type == index_type,
             IndexValue.lead_time_days == lead_time,
@@ -371,7 +382,7 @@ class DailyIndexCalculatorService:
         """
 
         if base_date is None:
-            base_date = datetime.date(2026, 8, 1)
+            base_date = datetime.date.fromisoformat(settings.BASE_PERIOD)
 
         route_weights = DGCAWeightEngine.get_active_weights(db, target_date=observation_date)
         if not route_weights:
@@ -417,6 +428,9 @@ class DailyIndexCalculatorService:
                     base_prices = cls.get_route_representative_prices(
                         db, base_date, advance_days=horizon, price_field=field_name
                     )
+                # Copied: the gaps filled in below must not end up in the cache and
+                # serve as the base price of every later day.
+                base_prices = dict(base_prices)
                 real_base_routes = {
                     rcode for rcode, rp in base_prices.items() if rp is not None and rp > 0
                 }
@@ -527,8 +541,17 @@ class DailyIndexCalculatorService:
                     bootstrap_replications=variance.get("n_bootstrap") if variance else None,
                     variance_method=variance.get("method") if variance else None,
                 )
-                db.add(nat_record)
-                created_index_records.append(nat_record)
+                # A national value needs most of the basket: with one or two routes
+                # it would jump with whichever route happened to be collected. The
+                # last published value stays the latest until coverage is back.
+                if nat_result["is_low_coverage"]:
+                    logger.warning(
+                        "Not publishing %s %s for %s: only %.0f%% of routes have fares",
+                        series_name, index_type, observation_date, nat_result["coverage_rate"],
+                    )
+                else:
+                    db.add(nat_record)
+                    created_index_records.append(nat_record)
 
                 # 10. If headline horizon, also persist route-level indices
                 if is_headline:
@@ -767,14 +790,15 @@ class DailyIndexCalculatorService:
 
             deltas = cls._calculate_deltas(
                 db, nat["index_value"], series_name, "HEADLINE_T15",
-                cls.HEADLINE_HORIZON, observation_date, route_id=None,
+                cls.HEADLINE_HORIZON, observation_date, route_id=None, series_type="CORE",
             )
             quality = cls._calculate_index_quality(
                 core_current, core_base, nat, {}, series_name,
                 "HEADLINE_T15", observation_date, db,
             )
             moving_avg = cls._compute_28day_moving_average(
-                db, series_name, "HEADLINE_T15", observation_date, cls.HEADLINE_HORIZON
+                db, series_name, "HEADLINE_T15", observation_date, cls.HEADLINE_HORIZON,
+                series_type="CORE",
             )
             spot_start = observation_date - datetime.timedelta(days=cls.SPOT_WINDOW_DAYS)
             spot_end = observation_date - datetime.timedelta(days=3)
@@ -812,7 +836,7 @@ class DailyIndexCalculatorService:
                 outlier_count=quality["outlier_count"],
                 index_divisor=cls._compute_index_divisor(
                     db, series_name, "HEADLINE_T15", observation_date,
-                    cls.HEADLINE_HORIZON, nat["index_value"],
+                    cls.HEADLINE_HORIZON, nat["index_value"], series_type="CORE",
                 ),
                 moving_avg_28d=moving_avg,
                 spot_window_start=spot_start,
@@ -823,8 +847,9 @@ class DailyIndexCalculatorService:
                 bootstrap_replications=core_variance.get("n_bootstrap") if core_variance else None,
                 variance_method=core_variance.get("method") if core_variance else None,
             )
-            db.add(rec)
-            created.append(rec)
+            if not nat["is_low_coverage"]:
+                db.add(rec)
+                created.append(rec)
 
         return created
 
@@ -838,6 +863,7 @@ class DailyIndexCalculatorService:
         lead_time: int,
         observation_date: datetime.date,
         route_id: Optional[int] = None,
+        series_type: str = "HEADLINE",
     ) -> Dict[str, Optional[float]]:
         """Calculates 1D, 7D, and 30D percentage deltas relative to historical index values."""
         deltas: Dict[str, Optional[float]] = {"1d": None, "7d": None, "30d": None}
@@ -845,6 +871,7 @@ class DailyIndexCalculatorService:
         for delta_key, days_back in [("1d", 1), ("7d", 7), ("30d", 30)]:
             prior_date = observation_date - datetime.timedelta(days=days_back)
             query = db.query(IndexValue).filter(
+                IndexValue.series_type == series_type,
                 IndexValue.index_series == series_name,
                 IndexValue.index_type == index_type,
                 IndexValue.lead_time_days == lead_time,
@@ -871,13 +898,15 @@ class DailyIndexCalculatorService:
         start_date: datetime.date,
         end_date: datetime.date,
         persist: bool = True,
+        base_date: Optional[datetime.date] = None,
     ) -> int:
         """Batch computes daily indices across a date range.
 
-        Base-period prices depend only on ``start_date`` (not on the observation
-        date), so they are estimated once per series/horizon and reused across
+        Base-period prices depend only on ``base_date`` (``start_date`` if not
+        given), so they are estimated once per series/horizon and reused across
         every day instead of being recomputed in the hot loop.
         """
+        base_date = base_date or start_date
         base_prices_cache: Dict[str, Dict[int, Dict[str, float]]] = {}
         for series_name in cls.PRICE_SERIES:
             field_name = "base_fare" if series_name == "BASE_FARE" else "total_fare"
@@ -886,7 +915,7 @@ class DailyIndexCalculatorService:
                 base_prices_cache[series_name][horizon] = {
                     rcode: est["representative_price"]
                     for rcode, est in cls._route_estimates_for_series(
-                        db, start_date, advance_days=horizon, price_field=field_name
+                        db, base_date, advance_days=horizon, price_field=field_name
                     ).items()
                 }
 
@@ -897,7 +926,7 @@ class DailyIndexCalculatorService:
             recs = cls.calculate_day_indices(
                 db,
                 observation_date=current,
-                base_date=start_date,
+                base_date=base_date,
                 persist=persist,
                 base_prices_cache=base_prices_cache,
             )
