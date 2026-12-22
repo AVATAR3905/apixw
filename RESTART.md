@@ -34,8 +34,8 @@ so each only collects what the other has not.
 GitHub cannot be the main one: since 2026-12-17 Google does not serve search
 results to its servers (they get the Flights home page or a bot check), and
 Akasa and Ixigo do not answer them either. SpiceJet and EaseMyTrip refuse
-automated browsers from any address. Akasa answers a home PC at first, then
-refuses its fare request after repeated visits; Google covers its flights too. Yatra, MakeMyTrip and Cleartrip have no live collector.
+automated browsers from any address. Akasa answers a home PC only some of
+the time; Google lists its flights too. Yatra, MakeMyTrip and Cleartrip have no live collector.
 
 **Rules the collector follows**
 
