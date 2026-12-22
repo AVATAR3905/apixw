@@ -20,13 +20,12 @@ name: Collect Core (reusable)
 # (airfare_observatory.db) is no longer updated or committed by this
 # workflow; it stays purely a local-dev fallback (see database/session.py).
 #
-# Known real tradeoff, not a hypothetical: GitHub's runners are datacenter
-# IPs, the same class of address IndiGo is already confirmed to block on IP
-# reputation alone. This can degrade or newly block sources that work fine
-# from a home connection (SpiceJet/Akasa/Ixigo/EaseMyTrip) -- watch the
-# jobs_success/jobs_failed split (search this workflow's logs for
-# "FULL-BASKET COLLECTION COMPLETE") before relying on this as the primary
-# collection path.
+# GitHub's runners are the BACKUP collector. Google Flights does not serve search
+# results to their datacenter addresses (since 2026-12-17: its home page or a
+# bot check instead), and Akasa answers them with 403. Both work from a home
+# connection, so the main collector is scripts/run_local_collection.ps1 on a PC.
+# Both share one job table and each collects only what is still missing. A run
+# here can fill gaps on its own when the SERPAPI_KEY secret is set.
 
 on:
   workflow_call: {}
@@ -46,9 +45,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: "pip"
-      - run: pip install -r requirements.txt
+          cache-dependency-path: requirements-collector.txt
+      - run: pip install -r requirements-collector.txt
       - run: playwright install --with-deps chromium
         timeout-minutes: 6
         continue-on-error: true
@@ -77,11 +77,12 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: "pip"
+          cache-dependency-path: requirements-collector.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-collector.txt
 
       # Only the airline sites need a browser. Google Flights, the main source,
       # does not, so a slow or failed browser install must not stop the run.
@@ -95,6 +96,7 @@ jobs:
         env:
           SCRAPE_MODE: live
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
 
       - name: Keep the page Google returned, if it could not be read
         if: ${{ !cancelled() }}

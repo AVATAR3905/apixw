@@ -14,11 +14,30 @@ from typing import Any, Dict, List, Optional
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 from database.session import SessionLocal
+from packages.schemas.models import FareObservation, Route
+from packages.shared.time_utils import utcnow
 from packages.statistics.discrepancy_validator import CrossFeedDiscrepancyValidator
+from services.collectors import google_flights_api
 from services.collectors.carrier_direct_scraper import CarrierDirectScraper
 from services.collectors.circuit_breaker import CircuitBreaker
 from services.collectors.real_fare_normalizer import RealFareNormalizer, is_modelled_quote
 from services.collectors.real_flight_connector import RealFlightRPCConnector
+
+
+def has_recent_real_fare(db, route_code: str, advance_days: int, hours: int = 24) -> bool:
+    """True when any collector stored an observed fare for this pair in the last ``hours``."""
+    return (
+        db.query(FareObservation.id)
+        .join(Route, FareObservation.route_id == Route.id)
+        .filter(
+            Route.route_code == route_code.upper(),
+            FareObservation.advance_purchase_days == advance_days,
+            FareObservation.search_timestamp >= utcnow() - datetime.timedelta(hours=hours),
+            FareObservation.is_synthetic.is_(False),
+        )
+        .first()
+        is not None
+    )
 
 
 def carrier_display_name(code: str) -> str:
@@ -37,6 +56,7 @@ def run_dual_feed_collection(
     advance_days: int = 7,
     search_date: datetime.date = None,
     carrier_breakers: Optional[Dict[str, CircuitBreaker]] = None,
+    rpc_connector: Optional[RealFlightRPCConnector] = None,
 ) -> Dict[str, Any]:
     """
     Executes dual-feed collection cycle:
@@ -52,8 +72,9 @@ def run_dual_feed_collection(
     - hybrid:     carrier direct serves the calibrated baseline (fast, stable)
                   while RPC hits Google Flights live for real aggregator prices.
 
-    Pass the same ``carrier_breakers`` dict for every job in a cycle, so a carrier
-    site that keeps returning nothing is skipped instead of timing out each time.
+    Pass the same ``carrier_breakers`` and ``rpc_connector`` for every job in a
+    cycle. They remember failures and request pacing, so a source that has stopped
+    answering is left alone instead of being asked again for every job.
 
     The result's ``rpc_error`` is None when Google Flights answered (even with no
     flights), otherwise the reason it could not be read.
@@ -140,7 +161,7 @@ def run_dual_feed_collection(
         # STEP 2: Query RPC Feed as Validator & Fallback (Priority 2)
         # -------------------------------------------------------------
         print("\n[Feed 2: Validator & Fallback] Querying Google Flights Real-Time RPC Feed...")
-        rpc_connector = RealFlightRPCConnector()
+        rpc_connector = rpc_connector or RealFlightRPCConnector()
         rpc_error = None
         try:
             rpc_quotes = rpc_connector.search_corridor_horizon(
@@ -160,6 +181,15 @@ def run_dual_feed_collection(
             print(f"      -> RPC feed unavailable, continuing with carrier-direct only ({e})")
             rpc_quotes = []
             rpc_error = str(e)
+            if google_flights_api.is_enabled_for(advance_days) and not has_recent_real_fare(
+                db, route_code, advance_days
+            ):
+                try:
+                    rpc_quotes = google_flights_api.search(origin, dest, travel_date, advance_days)
+                    rpc_error = None
+                    print("      -> Using the SerpApi backup for this pair.")
+                except google_flights_api.GoogleFlightsApiError as api_error:
+                    rpc_error = f"{rpc_error}; {api_error}"
         print(f"      -> Collected {len(rpc_quotes)} live aggregator quotes for cross-validation.")
 
         # -------------------------------------------------------------

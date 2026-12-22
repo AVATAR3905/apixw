@@ -64,7 +64,9 @@ def test_no_flights_listed_is_an_empty_result():
     [
         ("<html>Our systems have detected unusual traffic</html>", "block page"),
         ("<html><form action='https://consent.google.com/save'></form></html>", "consent page"),
-        ("<html><script class='ds:1'>AF_initDataCallback({});</script></html>", "no flight data"),
+        ("<html><script class='ds:1'>AF_initDataCallback({});</script></html>", "no readable flight data"),
+        ("<title>Verifying...</title>", "bot-verification page"),
+        ("<title>Find Cheap Flights Worldwide</title>", "search was ignored"),
         (_page([], [_row("6E", "1", None)]), "none had a readable price"),
     ],
 )

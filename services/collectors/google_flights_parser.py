@@ -28,11 +28,15 @@ def _describe_page(html: str) -> str:
     lowered = html.lower()
     if "consent.google.com" in lowered or "before you continue" in lowered:
         return "consent page served instead of results"
-    if "unusual traffic" in lowered or "/sorry/" in lowered or "recaptcha" in lowered:
-        return "automated-traffic block page served instead of results"
     title = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
     title_text = title.group(1).strip()[:80] if title else "none"
-    return f"no flight data in page ({len(html)} bytes, title: {title_text})"
+    if title_text.startswith("Verifying"):
+        return "bot-verification page served instead of results"
+    if title_text.startswith("Find Cheap Flights"):
+        return "Google Flights home page served, so the search was ignored"
+    if "unusual traffic" in lowered or "/sorry/" in lowered:
+        return "automated-traffic block page served instead of results"
+    return f"no readable flight data in page ({len(html)} bytes, title: {title_text})"
 
 
 def _load_payload(html: str) -> List[Any]:
@@ -50,7 +54,7 @@ def _load_payload(html: str) -> List[Any]:
     except ValueError as e:
         raise GoogleFlightsPageError(f"results block is not valid JSON ({e})") from e
     if not isinstance(payload, list) or len(payload) <= _OTHER_FLIGHTS:
-        raise GoogleFlightsPageError("results block has an unexpected shape")
+        raise GoogleFlightsPageError(_describe_page(html))
     return payload
 
 

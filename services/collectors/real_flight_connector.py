@@ -10,6 +10,8 @@ import hashlib
 import json
 import logging
 import os
+import random
+import time
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -31,6 +33,7 @@ from services.collectors.response_cache import get_fare_cache
 logger = logging.getLogger(__name__)
 
 UNREADABLE_PAGE_NAME = "unreadable_google_page.html"
+REQUEST_SPACING_SECONDS = (5.0, 9.0)
 
 
 class RealFlightRPCConnector:
@@ -44,9 +47,15 @@ class RealFlightRPCConnector:
         self.circuit_breaker = CircuitBreaker(
             source_id=6,
             source_name=self.SOURCE_NAME,
-            failure_threshold=5,
-            recovery_timeout_seconds=60.0,
+            failure_threshold=3,
+            recovery_timeout_seconds=1800.0,
         )
+        self._next_request_at = 0.0
+
+    def _pace(self) -> None:
+        """Space requests out so a full basket stays a slow trickle, not a burst."""
+        time.sleep(max(0.0, self._next_request_at - time.monotonic()))
+        self._next_request_at = time.monotonic() + random.uniform(*REQUEST_SPACING_SECONDS)
 
     def search_corridor_horizon(
         self,
@@ -97,16 +106,19 @@ class RealFlightRPCConnector:
                 passengers=Passengers(adults=1),
                 currency="INR",
             )
+            self._pace()
             html = fetch_flights_html(query)
             try:
                 return parse_google_flights(html)
-            except GoogleFlightsPageError:
+            except GoogleFlightsPageError as e:
                 # Keep the latest unreadable page: when Google changes its layout,
                 # this is what the parser has to be updated against.
                 path = os.path.join(self.raw_dir, UNREADABLE_PAGE_NAME)
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(html)
-                raise
+                # Not retried: the same request gets the same page, and repeating
+                # it after a bot check is exactly what not to do.
+                raise CollectorException(CollectorErrorCode.PERMISSION_DENIED, str(e)) from e
 
         cache_key = f"rpc:{origin_airport.upper()}:{destination_airport.upper()}:{travel_date_str}"
         cache = get_fare_cache()

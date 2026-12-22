@@ -18,7 +18,9 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 
-from database.session import SessionLocal  # noqa: E402
+from database.session import SessionLocal, engine  # noqa: E402
+from packages.shared.config import settings  # noqa: E402
+from packages.shared.time_utils import utcnow  # noqa: E402
 from services.scheduler.collection_scheduler import CollectionScheduler  # noqa: E402
 
 
@@ -34,18 +36,27 @@ def real_data_problem(summary: dict) -> str | None:
     return None
 
 
+def storage_problem(configured: set, backend: str) -> bool:
+    """True when a database was configured but the session fell back to local SQLite."""
+    return "DATABASE_URL" in configured and backend == "sqlite"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--date",
         type=lambda s: datetime.date.fromisoformat(s),
         default=None,
-        help="Search date (YYYY-MM-DD) to collect for. Defaults to today. "
+        help="Search date (YYYY-MM-DD) to collect for. Defaults to today in UTC. "
              "Pinning this lets a retry loop keep targeting the same basket "
              "across a midnight rollover instead of silently starting a new one.",
     )
     args = parser.parse_args()
-    search_date = args.date or datetime.date.today()
+    if storage_problem(settings.model_fields_set, engine.url.get_backend_name()):
+        print("::error title=Database unreachable::DATABASE_URL is set but could not be "
+              "reached; stopping instead of collecting into a local SQLite file")
+        return 1
+    search_date = args.date or utcnow().date()
     print(f"\n[*] Starting full-basket real-data collection for {search_date} "
           f"(10 routes x 5 horizons = 50 corridor-jobs, each hitting SpiceJet, "
           f"Akasa, Google Flights RPC, Ixigo, EaseMyTrip)...\n")

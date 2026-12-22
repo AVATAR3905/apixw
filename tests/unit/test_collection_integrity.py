@@ -5,9 +5,9 @@ import datetime
 import pytest
 
 from database.session import SessionLocal
-from packages.schemas.models import FareObservation
+from packages.schemas.models import CollectionJob, FareObservation
 from packages.statistics.discrepancy_validator import CrossFeedDiscrepancyValidator
-from scripts.collect_full_real_coverage import real_data_problem
+from scripts.collect_full_real_coverage import real_data_problem, storage_problem
 from services.collectors.circuit_breaker import CircuitBreaker
 from services.collectors.ota.cleartrip_scraper import CleartripScraper
 from services.collectors.ota.makemytrip_scraper import MakeMyTripScraper
@@ -71,3 +71,96 @@ def test_open_breaker_allows_a_retry_after_the_recovery_timeout():
 def test_run_is_reported_failed_when_real_fares_are_stale(covered, failed):
     summary = {"pairs_with_real_fares_24h": covered, "pairs_expected": 50}
     assert (real_data_problem(summary) is not None) is failed
+
+
+def test_unreachable_database_is_not_replaced_by_a_local_file():
+    assert storage_problem({"DATABASE_URL"}, "sqlite") is True
+    assert storage_problem({"DATABASE_URL"}, "postgresql") is False
+    assert storage_problem(set(), "sqlite") is False  # local development default
+
+
+class _FakeRun:
+    """Stands in for one job's dual-feed collection, without any network."""
+
+    def __init__(self, monkeypatch, result):
+        self.calls = 0
+        self.result = result
+        monkeypatch.setattr(
+            "services.collectors.dual_feed_runner.run_dual_feed_collection", self
+        )
+        monkeypatch.setattr(
+            "services.scheduler.collection_scheduler.get_approved_ota_scrapers", lambda db: []
+        )
+        # One horizon and no index recalculation: this is about job status only.
+        monkeypatch.setattr(CollectionScheduler, "HORIZONS", [15])
+        monkeypatch.setattr(
+            "services.index_engine.calculator_service.DailyIndexCalculatorService"
+            ".calculate_day_indices",
+            lambda **kwargs: [],
+        )
+
+    def __call__(self, **kwargs):
+        self.calls += 1
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+REAL = {"feed_type": "RPC_FALLBACK", "extraction_method": "RPC"}
+MODELLED = {"feed_type": "CALIBRATED_BASELINE", "extraction_method": "CALIBRATED_MODEL"}
+
+
+@pytest.mark.parametrize(
+    ("result", "status", "calls_on_retry"),
+    [
+        ({"primary_observations": [REAL], "rpc_error": None}, "COMPLETED", 0),
+        ({"primary_observations": [], "rpc_error": None}, "COMPLETED", 0),
+        ({"primary_observations": [], "rpc_error": "page unreadable"}, "FAILED", 10),
+        ({"primary_observations": [MODELLED], "rpc_error": "page unreadable"}, "FAILED", 10),
+        (RuntimeError("page unreadable"), "FAILED", 10),
+    ],
+)
+def test_only_jobs_without_an_answer_are_retried(monkeypatch, result, status, calls_on_retry):
+    cycle_date = datetime.date(2026, 9, 6)
+    db = SessionLocal()
+    jobs = db.query(CollectionJob).filter(CollectionJob.search_date == cycle_date)
+    jobs.delete()
+    db.commit()
+    fares_before = db.query(FareObservation).count()
+    try:
+        run = _FakeRun(monkeypatch, result)
+        CollectionScheduler().trigger_collection_cycle(db, search_date=cycle_date)
+        assert run.calls == 10
+        assert {j.status for j in jobs} == {status}
+        if status == "FAILED":
+            assert {j.error_message for j in jobs} == {"page unreadable"}
+
+        run.calls = 0
+        CollectionScheduler().trigger_collection_cycle(db, search_date=cycle_date)
+        assert run.calls == calls_on_retry
+        assert db.query(FareObservation).count() == fares_before
+    finally:
+        jobs.delete()
+        db.commit()
+        db.close()
+
+
+def test_partial_answer_is_retried_once_then_accepted(monkeypatch):
+    """Google down but an airline site up: one more try for Google, then move on."""
+    cycle_date = datetime.date(2026, 9, 7)
+    db = SessionLocal()
+    jobs = db.query(CollectionJob).filter(CollectionJob.search_date == cycle_date)
+    jobs.delete()
+    db.commit()
+    try:
+        run = _FakeRun(monkeypatch, {"primary_observations": [REAL], "rpc_error": "down"})
+        calls = []
+        for _ in range(3):
+            run.calls = 0
+            CollectionScheduler().trigger_collection_cycle(db, search_date=cycle_date)
+            calls.append(run.calls)
+        assert calls == [10, 10, 0]
+    finally:
+        jobs.delete()
+        db.commit()
+        db.close()

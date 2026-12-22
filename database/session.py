@@ -21,7 +21,8 @@ try:
         logger.info("Successfully connected to primary PostgreSQL database.")
 except Exception as e:
     logger.warning(
-        f"Could not connect to PostgreSQL at {db_url} ({e}). Falling back to local SQLite engine for development."
+        # Never log db_url or the driver's message: they carry credentials and host.
+        f"Could not connect to PostgreSQL ({type(e).__name__}). Falling back to local SQLite engine for development."
     )
     fallback_url = "sqlite:///./airfare_observatory.db"
     engine = create_engine(fallback_url, connect_args={"check_same_thread": False}, echo=False)
