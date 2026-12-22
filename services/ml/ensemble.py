@@ -34,6 +34,33 @@ MODEL_VERSIONS = {
     "statistical": "stl-arima-v1",
 }
 
+MIN_HISTORY_POINTS = 10
+MAX_GAP_DAYS = 7
+NO_USABLE_HISTORY = (
+    f"No forecast: it needs at least {MIN_HISTORY_POINTS} published index values without a gap of "
+    f"more than {MAX_GAP_DAYS} days, the latest no older than {MAX_GAP_DAYS} days."
+)
+
+
+def usable_history(
+    history: List[Dict[str, Any]], today: Optional[date] = None
+) -> List[Dict[str, Any]]:
+    """The recent, unbroken part of ``history`` (oldest first), or [] if it cannot be forecast.
+
+    A day is not published when too few routes have fares. A few such days can be
+    bridged; after a long gap the older values say little about what comes next, and
+    a forecast from an old last value would only "predict" days already past.
+    """
+    today = today or utcnow().date()
+    days = [date.fromisoformat(h["date"]) for h in history]
+    if not days or (today - days[-1]).days > MAX_GAP_DAYS:
+        return []
+    start = len(days) - 1
+    while start and (days[start] - days[start - 1]).days <= MAX_GAP_DAYS:
+        start -= 1
+    recent = history[start:]
+    return recent if len(recent) >= MIN_HISTORY_POINTS else []
+
 
 @dataclass
 class ForecastPoint:
@@ -123,13 +150,14 @@ class StatisticalForecaster:
             }
 
         except Exception as e:
-            logger.warning(f"Statistical forecast failed: {e}")
+            logger.warning(f"Statistical forecast failed, repeating the last value: {e}")
             # Fallback: naive persistence with uncertainty
             last_val = series.iloc[-1]
             return {
                 "p10": np.full(horizon, last_val * 0.95),
                 "p50": np.full(horizon, last_val),
                 "p90": np.full(horizon, last_val * 1.05),
+                "version": "last-value-repeated",
             }
 
 
@@ -299,8 +327,15 @@ class EnsembleForecaster:
         hist_df["date"] = pd.to_datetime(hist_df["date"])
         hist_df = hist_df.sort_values("date")
 
-        # Get the value series
-        values = hist_df["value"].values
+        # One value per calendar day: the models assume equal steps and a 7-day
+        # cycle, so unpublished days are filled in from their neighbours.
+        values = (
+            hist_df.drop_duplicates("date", keep="last")
+            .set_index("date")["value"]
+            .asfreq("D")
+            .interpolate(method="time")
+            .values
+        )
 
         # 1. TimesFM forecast
         timesfm_fc = self._get_timesfm_forecast(history, series, index_type, horizon)
@@ -393,11 +428,13 @@ class EnsembleForecaster:
         return EnsembleForecast(
             series=series,
             index_type=index_type,
-            forecast_date=date.today(),
+            forecast_date=utcnow().date(),
             horizon_days=horizon,
             points=points,
             ensemble_weights={name: round(weights[name] / used_total, 4) for name in used},
-            model_versions={name: MODEL_VERSIONS[name] for name in used},
+            model_versions={
+                name: forecasts[name].get("version", MODEL_VERSIONS[name]) for name in used
+            },
             generated_at=utcnow(),
         )
 
@@ -420,7 +457,7 @@ class EnsembleForecaster:
         for series, idx_types in history_by_series.items():
             results[series] = {}
             for index_type, history in idx_types.items():
-                if len(history) >= 10:  # Minimum history
+                if len(history) >= MIN_HISTORY_POINTS:
                     results[series][index_type] = self.forecast(
                         series, index_type, history, horizon
                     )

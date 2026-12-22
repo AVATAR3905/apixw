@@ -67,6 +67,22 @@ class DailyIndexCalculatorService:
         )
         return {rcode: est["representative_price"] for rcode, est in estimates.items()}
 
+    @staticmethod
+    def _has_observed_fares(db: Session, day: datetime.date) -> bool:
+        """Whether any fare stored for ``day`` was observed rather than generated."""
+        return (
+            db.query(FareObservation.id)
+            .filter(
+                FareObservation.search_timestamp
+                >= datetime.datetime.combine(day, datetime.time.min),
+                FareObservation.search_timestamp
+                <= datetime.datetime.combine(day, datetime.time.max),
+                FareObservation.is_synthetic.is_(False),
+            )
+            .first()
+            is not None
+        )
+
     @classmethod
     def _route_estimates_for_series(
         cls,
@@ -94,10 +110,16 @@ class DailyIndexCalculatorService:
         estimates: Dict[str, Any] = {}
         series_name = "BASE_FARE" if price_field == "base_fare" else "TOTAL_PRICE"
 
+        # Generated fares are only ever used on a day that has nothing else, i.e. in
+        # a demo database. One day never mixes them with observed fares.
+        observed_only = cls._has_observed_fares(db, observation_date)
+
         for route in routes:
+            query = db.query(FareObservation)
+            if observed_only:
+                query = query.filter(FareObservation.is_synthetic.is_(False))
             observations = (
-                db.query(FareObservation)
-                .filter(
+                query.filter(
                     FareObservation.route_id == route.id,
                     FareObservation.search_timestamp
                     >= datetime.datetime.combine(observation_date, datetime.time.min),
@@ -378,7 +400,7 @@ class DailyIndexCalculatorService:
         """
 
         if base_date is None:
-            base_date = datetime.date(2026, 8, 1)
+            base_date = datetime.date.fromisoformat(settings.BASE_PERIOD)
 
         route_weights = DGCAWeightEngine.get_active_weights(db, target_date=observation_date)
         if not route_weights:
@@ -424,6 +446,9 @@ class DailyIndexCalculatorService:
                     base_prices = cls.get_route_representative_prices(
                         db, base_date, advance_days=horizon, price_field=field_name
                     )
+                # Copied: the gaps filled in below must not end up in the cache and
+                # serve as the base price of every later day.
+                base_prices = dict(base_prices)
                 real_base_routes = {
                     rcode for rcode, rp in base_prices.items() if rp is not None and rp > 0
                 }
@@ -891,13 +916,15 @@ class DailyIndexCalculatorService:
         start_date: datetime.date,
         end_date: datetime.date,
         persist: bool = True,
+        base_date: Optional[datetime.date] = None,
     ) -> int:
         """Batch computes daily indices across a date range.
 
-        Base-period prices depend only on ``start_date`` (not on the observation
-        date), so they are estimated once per series/horizon and reused across
+        Base-period prices depend only on ``base_date`` (``start_date`` if not
+        given), so they are estimated once per series/horizon and reused across
         every day instead of being recomputed in the hot loop.
         """
+        base_date = base_date or start_date
         base_prices_cache: Dict[str, Dict[int, Dict[str, float]]] = {}
         for series_name in cls.PRICE_SERIES:
             field_name = "base_fare" if series_name == "BASE_FARE" else "total_fare"
@@ -906,7 +933,7 @@ class DailyIndexCalculatorService:
                 base_prices_cache[series_name][horizon] = {
                     rcode: est["representative_price"]
                     for rcode, est in cls._route_estimates_for_series(
-                        db, start_date, advance_days=horizon, price_field=field_name
+                        db, base_date, advance_days=horizon, price_field=field_name
                     ).items()
                 }
 
@@ -917,7 +944,7 @@ class DailyIndexCalculatorService:
             recs = cls.calculate_day_indices(
                 db,
                 observation_date=current,
-                base_date=start_date,
+                base_date=base_date,
                 persist=persist,
                 base_prices_cache=base_prices_cache,
             )

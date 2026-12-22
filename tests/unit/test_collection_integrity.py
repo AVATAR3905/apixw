@@ -3,6 +3,7 @@
 import datetime
 
 import pytest
+from sqlalchemy import text
 
 from database.session import SessionLocal
 from packages.schemas.models import CollectionJob, FareObservation, Source
@@ -76,6 +77,15 @@ def test_run_is_reported_failed_when_real_fares_are_stale(covered, failed):
     assert (real_data_problem(summary) is not None) is failed
 
 
+def test_run_is_reported_failed_when_the_index_could_not_be_calculated():
+    summary = {
+        "headline_routes_with_real_fares_24h": 10,
+        "headline_routes_expected": 10,
+        "index_error": "ValueError: bad weights",
+    }
+    assert "bad weights" in real_data_problem(summary)
+
+
 def test_unreachable_database_is_not_replaced_by_a_local_file():
     assert storage_problem({"DATABASE_URL"}, "sqlite") is True
     assert storage_problem({"DATABASE_URL"}, "postgresql") is False
@@ -143,6 +153,32 @@ def test_only_jobs_without_an_answer_are_retried(monkeypatch, result, status, ca
         assert run.calls == calls_on_retry
         assert db.query(FareObservation).count() == fares_before
     finally:
+        jobs.delete()
+        db.commit()
+        db.close()
+
+
+def test_a_failed_index_calculation_is_reported_and_the_run_goes_on(monkeypatch):
+    cycle_date = datetime.date(2026, 9, 5)
+    db = SessionLocal()
+    jobs = db.query(CollectionJob).filter(CollectionJob.search_date == cycle_date)
+    try:
+        _FakeRun(monkeypatch, {"primary_observations": [REAL], "rpc_error": None})
+
+        def fail(db, **kwargs):
+            # Also leaves the session unusable, as a real database error does.
+            db.execute(text("SELECT * FROM no_such_table"))
+
+        monkeypatch.setattr(
+            "services.index_engine.calculator_service.DailyIndexCalculatorService"
+            ".calculate_day_indices",
+            fail,
+        )
+        summary = CollectionScheduler().trigger_collection_cycle(db, search_date=cycle_date)
+        assert summary["index_error"] == "OperationalError"
+        assert summary["jobs_success"] == 10
+    finally:
+        db.rollback()
         jobs.delete()
         db.commit()
         db.close()

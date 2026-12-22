@@ -15,6 +15,8 @@ from packages.schemas.models import (
     RouteWeight,
     Source,
 )
+from packages.statistics.carrier_inflation import CarrierInflationService
+from packages.statistics.volatility import VolatilityService
 from services.index_engine.calculator_service import DailyIndexCalculatorService
 
 BASE_DAY = datetime.date(2026, 8, 1)
@@ -128,3 +130,40 @@ def test_changes_and_averages_ignore_the_core_series(db):
     ).one()
     assert row.daily_change_pct == row.weekly_change_pct == 20.0
     assert row.moving_avg_28d == 100.0
+
+
+def test_generated_fares_never_mix_with_observed_ones(db):
+    add_fares(db, BASE_DAY, 10, 5000.0)
+    add_fares(db, DAY, 10, 6000.0)
+    calculate(db, DAY)
+    # A cheaper generated fare from a carrier's best source used to set the price.
+    db.add(FareObservation(
+        source_id=1, airline_id=1, route_id=1, flight_number="X1-999",
+        search_timestamp=datetime.datetime.combine(DAY, datetime.time(7)),
+        travel_date=DAY + datetime.timedelta(days=15), advance_purchase_days=15,
+        cabin_class="ECONOMY", fare_family="BASIC", availability_status="AVAILABLE",
+        base_fare=1000.0, total_fare=1200.0, is_synthetic=True, feed_type="CARRIER_DIRECT",
+    ))
+    db.commit()
+    calculate(db, DAY)
+    assert national(db, DAY) == [120.0]
+    carrier = CarrierInflationService.calculate_carrier_indices(
+        db, DAY, base_date=BASE_DAY, horizon_days=15
+    )
+    assert {c.carrier_index_value for c in carrier} == {120.0}
+    spread = VolatilityService.calculate_corridor_volatility(db, 1, DAY, 15, save_to_db=False)
+    assert (spread["min_price"], spread["sample_size"]) == (6000.0, 2)
+
+
+def test_recalculating_a_range_keeps_the_base_day(db):
+    add_fares(db, BASE_DAY, 9, 5000.0)
+    next_day = DAY + datetime.timedelta(days=1)
+    add_fares(db, DAY, 10, 6000.0)
+    add_fares(db, next_day, 10, 7500.0)
+    DailyIndexCalculatorService.compute_historical_index_range(
+        db, DAY, next_day, base_date=BASE_DAY
+    )
+    # Route 10 has no base price: it counts as unchanged on both days, instead of
+    # taking the first day of the range as its base.
+    assert national(db, DAY) == [118.0]
+    assert national(db, next_day) == [145.0]

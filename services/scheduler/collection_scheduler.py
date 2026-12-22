@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy import func
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from database.session import SessionLocal
@@ -295,6 +296,8 @@ class CollectionScheduler:
         computed_indices = []
         carrier_indices = []
         volatility_records = 0
+        # The index is the point of the run: the caller fails the run if this is set.
+        index_error = None
         try:
             computed_indices = DailyIndexCalculatorService.calculate_day_indices(
                 db=db,
@@ -303,7 +306,13 @@ class CollectionScheduler:
                 weight_version="DGCA_2026_V1",
             )
         except Exception as e:
-            print(f"[!] Warning: Automated post-collection index calculation error: {e}")
+            # Without the rollback every later query on this session would fail too.
+            db.rollback()
+            # A database driver's message can name the server, and the logs are public.
+            index_error = type(e).__name__
+            if not isinstance(e, DBAPIError):
+                index_error += f": {e}"[:300]
+            print(f"[!] Warning: Automated post-collection index calculation error: {index_error}")
 
         try:
             carrier_indices = CarrierInflationService.calculate_carrier_indices(
@@ -312,6 +321,7 @@ class CollectionScheduler:
                 horizon_days=15,
             )
         except Exception as e:
+            db.rollback()
             print(
                 f"[!] Warning: Automated post-collection carrier inflation calculation error: {e}"
             )
@@ -328,6 +338,7 @@ class CollectionScheduler:
                 if res:
                     volatility_records += 1
         except Exception as e:
+            db.rollback()
             print(f"[!] Warning: Automated post-collection volatility calculation error: {e}")
 
         covered = self.pairs_with_recent_real_fares(db)
@@ -345,6 +356,7 @@ class CollectionScheduler:
             "pairs_with_real_fares_24h": sum(covered.values()),
             "pairs_expected": len(routes) * len(self.HORIZONS),
             "indices_computed": len(computed_indices),
+            "index_error": index_error,
             "carrier_indices_computed": len(carrier_indices),
             "volatility_corridors_analyzed": volatility_records,
         }

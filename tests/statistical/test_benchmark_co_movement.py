@@ -168,6 +168,12 @@ def test_fetch_refuses_an_unexpected_answer(mospi_api, rows):
         mospi_cpi.fetch_airfare_cpi()
 
 
+@pytest.mark.parametrize("empty", [None, "", "-", "NA"])
+def test_a_month_listed_before_its_value_is_skipped(mospi_api, empty):
+    mospi_api.append([api_row("October", index="154.95"), api_row(index=empty)])
+    assert mospi_cpi.fetch_airfare_cpi() == [{"period": "2026-10", "index_value": 154.95}]
+
+
 def test_refresh_adds_new_months_and_applies_revisions(db, mospi_api):
     mospi_api.append([api_row("October", index="154.95")])
     assert mospi_cpi.refresh_airfare_cpi(db)["added"] == 1

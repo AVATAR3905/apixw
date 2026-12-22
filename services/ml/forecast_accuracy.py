@@ -63,6 +63,20 @@ def persist_forecast_snapshot(
     if not points:
         return
     horizon = horizon_days or len(points)
+    # Once per day, series and number of days ahead: this runs on every page view,
+    # and 28 rows per view would fill the database with copies of one forecast.
+    already = (
+        db.query(ForecastSnapshot.id)
+        .filter(
+            ForecastSnapshot.series == series,
+            ForecastSnapshot.index_type == index_type,
+            ForecastSnapshot.forecast_date == forecast_date,
+            ForecastSnapshot.horizon_days >= len(points),
+        )
+        .first()
+    )
+    if already:
+        return
     snapshots = []
     for p in points:
         snapshots.append(
@@ -83,8 +97,14 @@ def persist_forecast_snapshot(
                 history_days=history_days,
             )
         )
-    db.add_all(snapshots)
-    db.commit()
+    try:
+        db.add_all(snapshots)
+        db.commit()
+    except Exception as e:
+        # The forecast itself is fine; only its copy for later scoring is missing.
+        db.rollback()
+        logger.warning("Could not save the forecast for scoring: %s", type(e).__name__)
+        return
     logger.info(
         "Persisted %d forecast snapshots (series=%s type=%s horizon=%d)",
         len(snapshots),
@@ -103,6 +123,7 @@ def _realized_values(
         .filter(
             IndexValue.index_series == series,
             IndexValue.index_type == index_type,
+            IndexValue.series_type == "HEADLINE",
             IndexValue.route_id.is_(None),
         )
         .all()

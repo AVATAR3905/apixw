@@ -54,8 +54,8 @@ live collector.
   row it is left alone for the rest of the run.
 - A run fails (red on GitHub, exit code 1 in the local log) when fewer than
   80% of the routes have a real T+15 fare from the last 24 hours (the index is not
-  published below that), or when
-  `DATABASE_URL` is set but unreachable.
+  published below that), when the index could not be calculated, or when the
+  database does not answer within about two minutes.
 
 ### Set up cloud collection (no PC needed)
 
@@ -87,6 +87,23 @@ for whenever the PC is on and signed in. Logs are in
 Every run also reads MoSPI's airfare CPI from `api.mospi.gov.in` (no key) and
 stores new or revised months. If that fails, the stored months stay as they are
 and the collection carries on; the run's summary shows it as `official_airfare_cpi`.
+
+### Correct the index history
+
+Until 2026-12-22, generated prices were stored as fares from MakeMyTrip, Yatra and
+Cleartrip, which were never actually read. August 2026, including the base day of
+the index, is demo data only. `scripts/correct_invented_fares.py` recalculates the
+history from observed fares, with the first complete day as the new base:
+
+```bash
+gh workflow run correct_data.yml                     # preview: changes nothing
+gh workflow run correct_data.yml -f mode=apply -f base=<day>
+gh workflow run correct_data.yml -f mode=restore     # undo
+```
+
+Before `apply`, set `BASE_PERIOD` in `packages/shared/config.py` to the same day and
+merge that, or later collections would go on using the old one. Everything that is
+replaced is kept in `*_before_correction` tables, in one transaction.
 
 ### When something looks wrong
 

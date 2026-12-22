@@ -162,3 +162,27 @@ def test_a_pair_is_paid_for_once_a_day():
     finally:
         db.rollback()
         db.close()
+
+
+@pytest.mark.parametrize("body", [["unexpected"], None, "text"])
+def test_api_answer_of_another_shape_is_an_error(monkeypatch, body):
+    monkeypatch.setattr(google_flights_api.requests, "get", lambda *a, **k: _Response(200, body))
+    with pytest.raises(google_flights_api.GoogleFlightsApiError):
+        google_flights_api.search("DEL", "BOM", TRAVEL_DATE, 15)
+
+
+def test_api_prices_in_another_currency_are_refused(monkeypatch):
+    body = {
+        "search_parameters": {"currency": "USD"},
+        "best_flights": [_itinerary("6E 6328", 71)],
+    }
+    monkeypatch.setattr(google_flights_api.requests, "get", lambda *a, **k: _Response(200, body))
+    with pytest.raises(google_flights_api.GoogleFlightsApiError, match="USD"):
+        google_flights_api.search("DEL", "BOM", TRAVEL_DATE, 15)
+
+
+def test_one_unreadable_price_does_not_discard_the_rest(monkeypatch):
+    body = {"best_flights": [_itinerary("6E 1", "unavailable"), _itinerary("6E 2", 5000)]}
+    monkeypatch.setattr(google_flights_api.requests, "get", lambda *a, **k: _Response(200, body))
+    (quote,) = google_flights_api.search("DEL", "BOM", TRAVEL_DATE, 15)
+    assert quote["flight_number"] == "6E-2"

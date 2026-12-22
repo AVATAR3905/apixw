@@ -52,6 +52,9 @@ def fetch_airfare_cpi(timeout: float = 30.0) -> List[Dict[str, Any]]:
         expected = (row.get("item"), row.get("sector"), row.get("state"), row.get("base_year"))
         if expected != ("Airfare", "Combined", "All India", "2024"):
             raise MospiDataError(f"unexpected row {expected}")
+        # A month can be listed before its value is; it is picked up once it has one.
+        if str(row.get("index") or "").strip().upper() in ("", "-", "NA", "N/A", "NULL"):
+            continue
         month = datetime.datetime.strptime(f"{row['month']} {row['year']}", "%B %Y")
         value = float(row["index"])
         if not 10 < value < 1000:

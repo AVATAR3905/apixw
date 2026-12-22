@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import Airline, FareObservation, Route, RouteVolatilityRecord
+from packages.statistics.estimators import available_fares
 
 
 class VolatilityService:
@@ -46,7 +47,8 @@ class VolatilityService:
         if not observations:
             return None
 
-        fares = [o.base_fare for o in observations if o.base_fare and o.base_fare > 0]
+        observed = [o for o in observations if not o.is_synthetic]
+        fares = available_fares(observed or observations)
         if not fares:
             return None
 

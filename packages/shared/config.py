@@ -2,7 +2,7 @@
 
 from typing import List
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -139,6 +139,12 @@ class Settings(BaseSettings):
     TIMESFM_URL: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    @field_validator("DATABASE_URL", "SERPAPI_KEY", "OPENROUTER_API_KEY", "RAPIDAPI_KEY", mode="before")
+    @classmethod
+    def _clean_pasted_value(cls, value: object) -> object:
+        """Drop the line breaks, spaces and quotes that come along when a secret is pasted."""
+        return value.strip().strip("\"'").strip() if isinstance(value, str) else value
 
     @property
     def cors_origins(self) -> List[str]:
