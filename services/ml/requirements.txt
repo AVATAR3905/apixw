@@ -1,0 +1,3 @@
+# LightGBM training and forecasts. Without it the API uses the statistical model.
+-r ../../requirements.txt
+lightgbm>=4.5.0

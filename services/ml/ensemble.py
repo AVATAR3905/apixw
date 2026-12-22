@@ -1,6 +1,7 @@
-"""Ensemble Forecast Engine: TimesFM + LightGBM + Statistical.
+"""Forecast engine: STL + ARIMA, plus TimesFM and LightGBM where they are installed.
 
-Combines multiple models with learned weights for robust probabilistic forecasting.
+statsmodels is imported when a forecast is made, not with the module: the API
+imports this file, and most requests never need a forecast.
 """
 
 import logging
@@ -10,22 +11,27 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-from statsmodels.tsa.arima.model import ARIMA
-from statsmodels.tsa.seasonal import STL
 
 from database.session import SessionLocal
 from packages.schemas.models import IndexValue
+from packages.shared.config import settings
 from packages.shared.time_utils import utcnow
 from packages.statistics.weights import DGCAWeightEngine
 from services.ml.training_pipeline import FeatureEngineer, LightGBMTrainer, get_external_features
 
 logger = logging.getLogger(__name__)
 
-# Default ensemble weights (can be learned via stacking)
+# Relative weights, rescaled to the models that produced a forecast
 DEFAULT_WEIGHTS = {
     "timesfm": 0.50,
     "lightgbm": 0.35,
     "statistical": 0.15,
+}
+
+MODEL_VERSIONS = {
+    "timesfm": "timesfm-2.5-500m-jax",
+    "lightgbm": "lgbm-v3-conformal",
+    "statistical": "stl-arima-v1",
 }
 
 
@@ -71,6 +77,9 @@ class StatisticalForecaster:
         Returns dict with p10, p50, p90 arrays.
         """
         try:
+            from statsmodels.tsa.arima.model import ARIMA
+            from statsmodels.tsa.seasonal import STL
+
             # STL decomposition
             stl = STL(series, period=7, robust=True)
             result = stl.fit()
@@ -130,10 +139,10 @@ class EnsembleForecaster:
     def __init__(
         self,
         weights: Optional[Dict[str, float]] = None,
-        timesfm_url: str = "http://localhost:3030",
+        timesfm_url: Optional[str] = None,
     ):
         self.weights = weights or DEFAULT_WEIGHTS
-        self.timesfm_url = timesfm_url
+        self.timesfm_url = timesfm_url or settings.TIMESFM_URL
         self.lgbm_trainer: Optional[LightGBMTrainer] = None
         self.statistical = StatisticalForecaster()
         self._load_lgbm()
@@ -155,7 +164,9 @@ class EnsembleForecaster:
         index_type: str,
         horizon: int,
     ) -> Optional[Dict[str, np.ndarray]]:
-        """Call TimesFM microservice (optional - falls back gracefully)."""
+        """Call the TimesFM service, if one is configured."""
+        if not self.timesfm_url:
+            return None
         import requests
 
         try:
@@ -272,7 +283,7 @@ class EnsembleForecaster:
         Generate ensemble forecast for next 28 days.
 
         Args:
-            series: BASE_FARE or TOTAL_FARE
+            series: BASE_FARE or TOTAL_PRICE
             index_type: HEADLINE_T15, SUB_T1, etc.
             history: List of {"date": "YYYY-MM-DD", "value": float}
             horizon: Forecast horizon (1-28 days)
@@ -308,6 +319,8 @@ class EnsembleForecaster:
         }
 
         ensemble_fc = self._ensemble_combine(forecasts, weights)
+        used = [name for name, fc in forecasts.items() if fc is not None and name in weights]
+        used_total = sum(weights[name] for name in used)
 
         # Build detailed forecast points
         last_date = pd.to_datetime(history[-1]["date"]).date()
@@ -383,12 +396,8 @@ class EnsembleForecaster:
             forecast_date=date.today(),
             horizon_days=horizon,
             points=points,
-            ensemble_weights=weights,
-            model_versions={
-                "timesfm": "timesfm-2.5-500m-jax",
-                "lightgbm": "lgbm-v3-conformal",
-                "statistical": "stl-arima-v1",
-            },
+            ensemble_weights={name: round(weights[name] / used_total, 4) for name in used},
+            model_versions={name: MODEL_VERSIONS[name] for name in used},
             generated_at=utcnow(),
         )
 
@@ -428,6 +437,8 @@ def get_historical_index_data(
     records = db.query(IndexValue).filter(
         IndexValue.index_series == series,
         IndexValue.index_type == index_type,
+        # Without this the CORE series is mixed in, giving two values per day.
+        IndexValue.series_type == "HEADLINE",
         IndexValue.route_id.is_(None),
     ).order_by(IndexValue.period_start.desc()).limit(days).all()
 
@@ -445,7 +456,7 @@ def get_historical_index_data(
 
 def get_all_historical_data(db: SessionLocal, days: int = 100) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
     """Fetch historical data for all series/index_type combinations."""
-    series_list = ["BASE_FARE", "TOTAL_FARE"]
+    series_list = ["BASE_FARE", "TOTAL_PRICE"]
     index_types = ["HEADLINE_T15", "SUB_T1", "SUB_T7", "SUB_T30", "SUB_T45"]
 
     result = {}

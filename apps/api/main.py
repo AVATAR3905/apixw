@@ -88,7 +88,7 @@ openapi_tags = [
     },
     {
         "name": "Governance & Policy Intelligence",
-        "description": "RBI MPC policy-transmission classifier, Billion-Prices lead-lag vs official CPI, "
+        "description": "RBI MPC policy-transmission classifier, monthly lead-lag vs the official airfare CPI, "
         "explainable anomaly alerts, carrier HHI competition monitoring, intraday pricing volatility "
         "index, availability-adjusted index, and UDAN route affordability — the Observatory's "
         "policy-instrument layer for MoSPI evaluators, RBI monetary policy, and CCI competition.",
@@ -139,7 +139,7 @@ The **India Airfare Price Observatory** is an institutional econometric platform
 
 #### Governance & Policy Intelligence (RBI MPC / CCI / MoCA layer)
 * **`GET /api/v1/analytics/policy-signal`** — Transient vs Structural fare-elevation classifier with a one-line monetary-policy readout.
-* **`GET /api/v1/analytics/leading-indicator`** — Billion-Prices lead-lag (1-4 week) vs official MoSPI CPI airfare.
+* **`GET /api/v1/analytics/leading-indicator`** — Monthly lead-lag vs the official MoSPI airfare CPI.
 * **`GET /api/v1/analytics/alerts`** — Explainable anomaly feed (ATF / festival / availability / day-of-week correlation).
 * **`GET /api/v1/analytics/concentration`** — Route HHI carrier concentration, CCI-relevant.
 * **`GET /api/v1/analytics/intraday-volatility`** — Coefficient-of-variation index + best-time-to-book signal.

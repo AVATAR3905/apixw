@@ -14,7 +14,6 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import mean_absolute_error, mean_squared_error
 
 from database.session import SessionLocal
 from packages.schemas.models import IndexValue
@@ -259,8 +258,8 @@ class LightGBMTrainer:
             )
 
             # Metrics
-            mae = mean_absolute_error(y_val, val_pred)
-            rmse = np.sqrt(mean_squared_error(y_val, val_pred))
+            mae = float(np.mean(np.abs(y_val - val_pred)))
+            rmse = float(np.sqrt(np.mean((y_val - val_pred) ** 2)))
             mape = np.mean(np.abs((y_val - val_pred) / y_val)) * 100
 
             # Coverage at 90% and 80%

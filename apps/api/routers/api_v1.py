@@ -384,6 +384,9 @@ def get_current_index(
         "coverage_rate": latest.coverage_rate,
         "is_low_coverage": latest.is_low_coverage,
         "period_start": latest.period_start.isoformat(),
+        # The latest value stays up when a day has too few real fares to publish
+        # one, so say how old it is.
+        "age_days": (utcnow().date() - latest.period_start).days,
         "active_version": latest.methodology_version,
         # NSO-standard uncertainty: bootstrap SE + percentile CI around index_value
         "standard_error": latest.standard_error,
@@ -616,8 +619,10 @@ def get_monthly_aggregated_indices(
     response_model=ForecastResponse,
     tags=["Forecasting"],
     summary="Probabilistic Index Forecast (Next 28 Days)",
-    description="Returns ensemble forecast (TimesFM + LightGBM + Statistical) with P10/P25/P50/P75/P90 "
-                "prediction intervals for the next 28 days. Combines observed history with ML forecasting."
+    description="Returns a forecast with P10/P25/P50/P75/P90 "
+                "prediction intervals for the next 28 days. `model_versions` and `ensemble_weights` list "
+                "only the models that produced it: the statistical model (STL + ARIMA) always, and "
+                "TimesFM or LightGBM where they are installed."
 )
 def get_index_forecast(
     series: str = Query("BASE_FARE", pattern="^(BASE_FARE|TOTAL_PRICE)$"),
@@ -630,7 +635,7 @@ def get_index_forecast(
     Generate probabilistic forecast for a specific index series and type.
 
     Returns P10/P25/P50/P75/P90 prediction intervals for each day in the forecast horizon.
-    Ensemble combines: TimesFM 2.5 (50%), LightGBM with conformal intervals (35%), Statistical STL+ARIMA (15%).
+    TimesFM, LightGBM and STL+ARIMA are weighted 50/35/15, rescaled to the models that ran.
     """
     # Get historical data
     history = get_historical_index_data(db, series, index_type, history_days)
@@ -1357,20 +1362,10 @@ def get_lead_time_analytics(route_code: str = Query("DEL-BOM"), db: Session = De
 
 @router.get("/validation", tags=["Corridor Intelligence"])
 def get_validation_scorecard(db: Session = Depends(get_db)):
-    """Returns MoSPI CPI airfare benchmark directional co-movement metrics and series."""
+    """Compares the monthly index with MoSPI's official domestic airfare CPI."""
     from packages.statistics.benchmark_matcher import BenchmarkMatcherService
 
-    # Check if benchmark records exist, if not ingest
-    benchmarks = BenchmarkMatcherService.get_benchmark_series(db)
-    if not benchmarks:
-        BenchmarkMatcherService.ingest_mospi_benchmark_csv(db)
-        benchmarks = BenchmarkMatcherService.get_benchmark_series(db)
-
-    # Calculate scorecard
-    return BenchmarkMatcherService.calculate_directional_co_movement(
-        prototype_monthly=[],
-        mospi_monthly=benchmarks,
-    )
+    return BenchmarkMatcherService.scorecard(db)
 
 
 @router.get("/validation/dgca", tags=["Corridor Intelligence"])
@@ -1938,19 +1933,17 @@ def get_policy_signal(
 @router.get(
     "/analytics/leading-indicator",
     tags=["Governance & Policy Intelligence"],
-    summary="Billion-Prices Lead-Lag vs Official CPI",
-    description="Billion Prices Project (IMF / Harvard PriceStats) methodology for India: "
-    "Pearson-r and directional accuracy at 1, 2, 3, 4-week lags between the prototype index "
-    "and official MoSPI CPI airfare — returning the leading-indicator claim.",
+    summary="Lead-Lag vs Official Airfare CPI",
+    description="Month-on-month changes of this index against MoSPI's airfare CPI, 0 to 2 months "
+    "later. Reports nothing until 12 complete months are shared.",
 )
 def get_leading_indicator(
-    max_days: int = Query(180, ge=42, le=730),
-    indicator: str = Query("CPI_PASSENGER_TRANSPORT_SERVICES"),
+    indicator: str = Query("CPI_AIRFARE_DOMESTIC_2024"),
     db: Session = Depends(get_db),
 ):
     from packages.statistics.leading_indicator import LeadingIndicatorService
 
-    return LeadingIndicatorService.get_leading_indicator(db, max_days=max_days, indicator=indicator)
+    return LeadingIndicatorService.get_leading_indicator(db, indicator=indicator)
 
 
 @router.get(

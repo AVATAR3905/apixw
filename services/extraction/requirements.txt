@@ -1,0 +1,4 @@
+# Local OCR / VLM extraction. Without it the extractor reports it as unavailable.
+-r ../../requirements.txt
+paddlepaddle>=3.2.1
+paddleocr[doc-parser]>=3.7.0
