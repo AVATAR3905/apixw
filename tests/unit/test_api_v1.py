@@ -72,7 +72,7 @@ def test_api_v1_validation():
     res = client.get("/api/v1/validation")
     assert res.status_code == 200
     data = res.json()
-    assert data["metrics"]["directional_accuracy_pct"] >= 80.0
+    assert data["status"] in ("NO_OVERLAP", "TOO_FEW_MONTHS", "DIRECTIONAL_TRACKING")
     assert "methodology_disclosure" in data
 
 

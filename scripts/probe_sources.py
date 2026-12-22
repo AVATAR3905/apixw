@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from services.collectors.carrier_direct_scraper import CarrierDirectScraper  # noqa: E402
 from services.collectors.real_fare_normalizer import is_modelled_quote  # noqa: E402
 from services.collectors.real_flight_connector import RealFlightRPCConnector  # noqa: E402
+from services.reference.mospi_cpi import fetch_airfare_cpi  # noqa: E402
 
 
 def main() -> int:
@@ -46,6 +47,11 @@ def main() -> int:
         except Exception as e:
             detail = f"FAILED: {e}"
         print(f"  {name:<16} {time.time() - started:5.1f}s  {detail}", flush=True)
+    try:
+        latest = fetch_airfare_cpi()[-1]
+        print(f"  {'MoSPI airfare CPI':<16} latest {latest['period']}: {latest['index_value']}")
+    except Exception as e:
+        print(f"  {'MoSPI airfare CPI':<16} FAILED: {e}")
     return 0 if working else 1
 
 

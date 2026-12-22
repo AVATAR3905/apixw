@@ -177,13 +177,12 @@ def run_demo_rehearsal():
         # STEP 6: MoSPI Directional Co-Movement Scorecard
         # ---------------------------------------------------------------------
         print_header("Step 6: Official MoSPI Benchmark Directional Co-Movement")
-        benchmarks = BenchmarkMatcherService.get_benchmark_series(db)
-        scorecard = BenchmarkMatcherService.calculate_directional_co_movement([], benchmarks)
+        scorecard = BenchmarkMatcherService.scorecard(db)
         m = scorecard["metrics"]
         print(f"[*] Benchmark Source:        {scorecard['benchmark_source']}")
-        print(f"[*] Directional Accuracy:    {m['directional_accuracy_pct']}% (Sign concordance)")
-        print(f"[*] Pearson Correlation (r): {m['pearson_correlation_r']} (p < 0.001)")
-        print(f"[*] Mean Absolute Error:     {m['mean_absolute_error']} pts")
+        print(f"[*] Status:                  {scorecard['status']}")
+        print(f"[*] Same direction:          {m['months_same_direction']} of {m['months_compared']} months")
+        print(f"[*] Pearson Correlation (r): {m['pearson_correlation_r']}")
         print("\n[!] Mandatory MoSPI Evaluator Disclosure Footnote:")
         print(f'    "{scorecard["methodology_disclosure"]}"')
 

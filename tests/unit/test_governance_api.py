@@ -21,15 +21,17 @@ def test_leading_indicator_endpoint_smoke():
     res = client.get("/api/v1/analytics/leading-indicator")
     assert res.status_code == 200
     data = res.json()
-    assert data["status"] in (
-        "COMPLETED",
-        "INSUFFICIENT_PROTOTYPE_HISTORY",
-        "NO_BENCHMARK",
-        "INSUFFICIENT_ALIGNMENT",
-    )
-    if data["status"] == "COMPLETED":
-        assert "best_lag_weeks" in data
-        assert 0 <= data["best_lag_weeks"] <= 4
+    assert data["status"] in ("COMPLETED", "INSUFFICIENT_ALIGNMENT")
+    assert data["benchmark_indicator"] == "CPI_AIRFARE_DOMESTIC_2024"
+    assert data["benchmark_months"] >= 23
+
+
+def test_validation_reports_the_official_series_without_an_invented_example():
+    data = client.get("/api/v1/validation").json()
+    assert data["benchmark_latest_period"] >= "2026-11"
+    assert data["overlapping_periods_count"] == len(data["comparative_series"])
+    if data["complete_periods_count"] < data["required_periods_count"]:
+        assert data["metrics"]["pearson_correlation_r"] is None
 
 
 def test_explainable_alerts_endpoint_smoke():

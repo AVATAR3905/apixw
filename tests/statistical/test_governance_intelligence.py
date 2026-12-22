@@ -1,4 +1,4 @@
-"""Tests for APIX-2.2 Governance Intelligence: policy signal classifier, lead-lag,
+"""Tests for APIX-2.2 Governance Intelligence: policy signal classifier,
 HHI concentration, intraday volatility, availability-adjustment, and UDAN monitor."""
 
 import datetime
@@ -8,12 +8,6 @@ import pytest
 from packages.statistics.availability_index import SCARCITY_BETA, scarcity_premium_pct
 from packages.statistics.concentration import ConcentrationService, _share_vector, compute_hhi
 from packages.statistics.intraday_volatility import _window_for
-from packages.statistics.leading_indicator import (
-    _directional_accuracy,
-    align_series,
-    compute_lead_lag,
-    weekly_series,
-)
 from packages.statistics.policy_signal import classify_elevation
 
 BASE = datetime.date(2026, 10, 1)
@@ -81,53 +75,7 @@ def test_policy_signal_structural_sustained_multicarrier_atf():
 
 
 # --------------------------------------------------------------------------- #
-# 2. Billion-Prices lead-lag
-# --------------------------------------------------------------------------- #
-
-
-def test_weekly_series_aggregates_by_monday():
-    # Two Mondays; second week has two points -> averaged
-    pairs = [
-        (datetime.date(2026, 11, 9), 100.0),   # Monday
-        (datetime.date(2026, 11, 16), 110.0),  # Monday
-        (datetime.date(2026, 11, 17), 120.0),  # Tuesday
-    ]
-    out = weekly_series(pairs)
-    assert list(out.keys()) == ["2026-11-09", "2026-11-16"]
-    assert out["2026-11-16"] == 115.0
-
-
-def test_align_series_common_keys_only():
-    p = {"2026-11-09": 100.0, "2026-11-16": 110.0}
-    c = {"2026-11-16": 105.0, "2026-11-23": 108.0}
-    aligned = align_series(p, c)
-    assert [(k, ) for k, _, _ in aligned] == [("2026-11-16",)]
-
-
-def test_directional_accuracy_basic():
-    assert _directional_accuracy([100, 101, 102], [100, 101, 102]) == 100.0
-    # proto diffs [+, -], cpi diffs [+, +] -> 1 of 2 match = 50%
-    assert _directional_accuracy([100, 102, 101], [100, 101, 102]) == 50.0
-
-
-def test_compute_lead_lag_finds_synthetic_lead():
-    # Non-monotonic weekly price with a 1-week CPI publication lag, so the
-    # prototype genuinely leads by one week (monotonic series are degenerate).
-    weeks = ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23",
-             "2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21"]
-    p = [100.0, 105.0, 98.0, 108.0, 102.0, 110.0, 96.0, 112.0]
-    proto = dict(zip(weeks, p))
-    cpi = {weeks[0]: p[0]}
-    for i in range(1, len(weeks)):
-        cpi[weeks[i]] = p[i - 1]  # CPI print lags the true price by one week
-    res = compute_lead_lag(proto, cpi)
-    assert res["status"] == "COMPLETED"
-    assert res["best_lag_weeks"] == 1
-    assert res["best_lag_pearson_r"] > 0.9
-
-
-# --------------------------------------------------------------------------- #
-# 3. HHI concentration
+# 2. HHI concentration
 # --------------------------------------------------------------------------- #
 
 
