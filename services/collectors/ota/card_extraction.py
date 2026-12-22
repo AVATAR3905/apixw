@@ -11,11 +11,24 @@ fallback when a site's markup doesn't yield clean per-card DOM text.
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List, Optional, Tuple
 
 from services.extraction.adaptive_extractor import AdaptiveExtractor
 
 logger = logging.getLogger(__name__)
+
+
+def identify_flight(card: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """(airline code, flight number) from a fare card, or None if it shows none.
+
+    The airline is read from the flight number itself, so a fare is never filed
+    under a guessed airline. A card without a flight number is not usable data.
+    """
+    match = re.fullmatch(
+        r"([A-Z][A-Z0-9]|[0-9][A-Z])[\s-]*(\d{1,4})", str(card.get("flight_number") or "").strip().upper()
+    )
+    return (match[1], f"{match[1]}-{match[2]}") if match else None
 
 
 def extract_cards_from_dom(

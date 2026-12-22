@@ -183,10 +183,9 @@ class SkyscannerScraper(BaseOTAScraper):
                 marketing.get("displayCode")
                 or marketing.get("alternateId")
                 or (leg.get("carriers", {}).get("marketing") or [{}])[0].get("alternateId")
-                or "6E"
             )
             flight_no = str(seg.get("flightNumber", "")).strip().replace(" ", "")
-            if not (1500.0 <= float(price) <= 60000.0):
+            if not carrier_code or not flight_no or not (1500.0 <= float(price) <= 60000.0):
                 continue
             quotes.append(
                 {
@@ -194,7 +193,7 @@ class SkyscannerScraper(BaseOTAScraper):
                     "source_name": self.source_name,
                     "source_domain": self.domain,
                     "carrier_code": str(carrier_code).upper(),
-                    "flight_number": f"{str(carrier_code).upper()}-{flight_no}" if flight_no else f"{str(carrier_code).upper()}-101",
+                    "flight_number": f"{str(carrier_code).upper()}-{flight_no}",
                     "origin_airport": origin_airport,
                     "destination_airport": destination_airport,
                     "travel_date": travel_date.isoformat(),

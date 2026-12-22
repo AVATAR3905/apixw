@@ -17,7 +17,7 @@ $env:SCRAPE_MODE = 'live'
 $env:PYTHONIOENCODING = 'utf-8'
 Add-Content $log "`n==== $(Get-Date -Format o) ====" -Encoding utf8
 # cmd does the redirect: Windows PowerShell 5.1 turns a program's stderr into errors.
-cmd /c "`"$python`" scripts\collect_full_real_coverage.py >> `"$log`" 2>&1"
+cmd /c "`"$python`" -u scripts\collect_full_real_coverage.py >> `"$log`" 2>&1"
 $code = $LASTEXITCODE
 Add-Content $log "==== exit code $code ====" -Encoding utf8
 exit $code

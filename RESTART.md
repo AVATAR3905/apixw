@@ -28,13 +28,14 @@ so each only collects what the other has not.
 
 | Collector | Role | Real sources it can reach |
 |---|---|---|
-| A home PC (`APIx Local Collection` scheduled task, hourly) | Main | Google Flights, Akasa |
+| A home PC (`APIx Local Collection` scheduled task, hourly) | Main | Google Flights, Ixigo, sometimes Akasa |
 | GitHub Actions (`_collect_core.yml`) | Backup | Google Flights through SerpApi, if `SERPAPI_KEY` is set |
 
 GitHub cannot be the main one: since 2026-12-17 Google does not serve search
 results to its servers (they get the Flights home page or a bot check), and
-Akasa answers them with 403. SpiceJet and EaseMyTrip refuse automated browsers
-from any address. Yatra, MakeMyTrip and Cleartrip have no live collector.
+Akasa and Ixigo do not answer them either. SpiceJet and EaseMyTrip refuse
+automated browsers from any address. Akasa answers a home PC at first, then
+refuses its fare request after repeated visits; Google covers its flights too. Yatra, MakeMyTrip and Cleartrip have no live collector.
 
 **Rules the collector follows**
 

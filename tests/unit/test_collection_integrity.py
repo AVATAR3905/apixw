@@ -5,10 +5,13 @@ import datetime
 import pytest
 
 from database.session import SessionLocal
-from packages.schemas.models import CollectionJob, FareObservation
+from packages.schemas.models import CollectionJob, FareObservation, Source
+from packages.shared.time_utils import utcnow
 from packages.statistics.discrepancy_validator import CrossFeedDiscrepancyValidator
 from scripts.collect_full_real_coverage import real_data_problem, storage_problem
 from services.collectors.circuit_breaker import CircuitBreaker
+from services.collectors.health_service import CollectorHealthService
+from services.collectors.ota.card_extraction import identify_flight
 from services.collectors.ota.cleartrip_scraper import CleartripScraper
 from services.collectors.ota.makemytrip_scraper import MakeMyTripScraper
 from services.collectors.ota.yatra_scraper import YatraScraper
@@ -163,4 +166,36 @@ def test_partial_answer_is_retried_once_then_accepted(monkeypatch):
     finally:
         jobs.delete()
         db.commit()
+        db.close()
+
+
+@pytest.mark.parametrize(
+    ("shown", "expected"),
+    [
+        ("6E-6047", ("6E", "6E-6047")),
+        ("9i 817", ("9I", "9I-817")),  # Alliance Air, once stored as IndiGo
+        ("AI2421", ("AI", "AI-2421")),
+        (None, None),
+        ("IndiGo", None),
+    ],
+)
+def test_airline_comes_from_the_flight_number(shown, expected):
+    assert identify_flight({"flight_number": shown, "airline_name": "IndiGo"}) == expected
+
+
+def test_source_health_reports_only_observed_fares():
+    db = SessionLocal()
+    try:
+        source = db.query(Source).filter(Source.type.notin_(("GOVERNMENT_DATA", "SYNTHETIC_FEED"))).first()
+        source.enabled = True
+        now = utcnow()
+        quiet = CollectorHealthService.get_source_health(db, source.id, recent={})
+        assert (quiet["health_status"], quiet["real_fares_24h"]) == ("NO_RECENT_DATA", 0)
+        working = CollectorHealthService.get_source_health(
+            db, source.id, recent={source.id: {"count": 7, "latest": now}}
+        )
+        assert working["health_status"] != "NO_RECENT_DATA"
+        assert (working["real_fares_24h"], working["last_real_fare_at"]) == (7, now.isoformat())
+    finally:
+        db.rollback()
         db.close()
