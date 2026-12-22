@@ -21,6 +21,14 @@ OTA_SOURCE_NAMES = {
 }
 
 
+def is_modelled_quote(quote: Dict[str, Any]) -> bool:
+    """True for a calibrated or synthetic price, i.e. one not observed on a real source."""
+    return (
+        quote.get("feed_type") in ("CALIBRATED_BASELINE", "SYNTHETIC_BASELINE")
+        or quote.get("extraction_method") == "CALIBRATED_MODEL"
+    )
+
+
 class RealFareNormalizer:
     """Normalizes real flight quotes, breaks down fare components, and applies Section 62 quality filters."""
 
@@ -75,7 +83,12 @@ class RealFareNormalizer:
             if not c_code:
                 logger.warning("Skipping quote with no carrier_code: %s", q.get("flight_number", "?"))
                 continue
-            a_id = airline_map.get(c_code, 1)
+            a_id = airline_map.get(c_code)
+            if a_id is None:
+                # Not one of the tracked airlines (e.g. Alliance Air). This used
+                # to fall back to airline 1, filing its fares under IndiGo.
+                logger.info("Skipping %s: carrier %s is not tracked", q.get("flight_number", "?"), c_code)
+                continue
 
             try:
                 # Prefer a genuine fare decomposition when the collector already
@@ -184,8 +197,7 @@ class RealFareNormalizer:
                 # Only genuinely scraped/RPC quotes are real; a calibrated
                 # fallback that reached this path (browser blocked/unavailable)
                 # must stay flagged synthetic, never silently promoted to real.
-                is_synthetic=feed_type in ("CALIBRATED_BASELINE", "SYNTHETIC_BASELINE")
-                or q.get("extraction_method") == "CALIBRATED_MODEL",
+                is_synthetic=is_modelled_quote(q),
                 feed_type=feed_type,
                 extraction_method=q.get(
                     "extraction_method", "RPC" if feed_type == "RPC_FALLBACK" else "NETWORK"

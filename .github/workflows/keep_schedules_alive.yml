@@ -1,0 +1,36 @@
+name: Keep Schedules Alive
+
+# GitHub disables every `schedule:` workflow after 60 days without a commit
+# (state `disabled_inactivity`). That silently stopped all 8 collect triggers
+# and keep_warm.yml on 2026-12-19, 60 days after the last push. Re-enabling a
+# workflow through the API restarts that clock, so this does it weekly.
+#
+# It has its own workflow so the `actions: write` token is never available to
+# the collection job, which runs scrapers and third-party packages.
+# Workflows you disable by hand (`disabled_manually`) are left alone.
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  actions: write
+
+jobs:
+  enable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-enable scheduled workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          workflows=$(gh api --paginate "repos/$REPO/actions/workflows" --jq \
+            '.workflows[] | select(.state == "active" or .state == "disabled_inactivity") | "\(.id) \(.state) \(.path)"')
+          while read -r id state path; do
+            echo "$path (was $state)"
+            gh api -X PUT "repos/$REPO/actions/workflows/$id/enable"
+          done <<< "$workflows"

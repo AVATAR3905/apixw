@@ -57,10 +57,23 @@ Body:    {"ref":"main"}
 if it's ever recreated). This decouples the actual trigger timing from
 GitHub's internal scheduler entirely.
 
-The 8 `collect_trigger_*.yml` files are left in place as a free, harmless
-redundant backup — the scheduler's dedup window makes them a no-op if the
-external trigger already collected — but they are **not** the primary
-mechanism anymore. Check everything's recent history at once:
+The 8 `collect_trigger_*.yml` files are a free backup: each day has four
+6-hour collection slots (00/06/12/18 UTC), and a trigger that finds the
+current slot already collected does nothing.
+
+**If the scheduled triggers stop:** GitHub disables every `schedule:` workflow
+after 60 days without a commit. That happened on 2026-12-19.
+`keep_schedules_alive.yml` now re-enables them weekly. To check, and to fix it
+by hand:
+
+```bash
+gh workflow list -R AVATAR3905/apixw --all          # look for disabled_inactivity
+gh workflow enable <workflow id> -R AVATAR3905/apixw
+```
+
+**A green run used to mean only that the script finished.** It now fails when
+more than half of its jobs found no real fare from any source, and the end of
+the log lists `real_quotes_by_source`. Check everything's recent history at once:
 
 ```bash
 gh api "repos/AVATAR3905/apixw/actions/runs?per_page=50" --jq \

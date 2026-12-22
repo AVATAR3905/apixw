@@ -22,7 +22,21 @@ from database.session import SessionLocal  # noqa: E402
 from services.scheduler.collection_scheduler import CollectionScheduler  # noqa: E402
 
 
-def main():
+def real_data_problem(summary: dict) -> str | None:
+    """Why this run should be reported as failed, or None if it is healthy.
+
+    Every job reports success even when all its sources were down, because a
+    modelled baseline price is stored in their place. That kept runs green
+    through a Google Flights outage from 2026-12-17.
+    """
+    attempted = summary["jobs_total"]
+    empty = summary["jobs_without_real_quotes"]
+    if attempted and empty > attempted / 2:
+        return f"{empty} of {attempted} jobs collected no real fares from any source"
+    return None
+
+
+def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--date",
@@ -48,9 +62,15 @@ def main():
         for k, v in summary.items():
             print(f"  {k}: {v}")
         print("=" * 80 + "\n")
+        problem = real_data_problem(summary)
+        if problem:
+            # Collected data is already saved; this only marks the run as failed.
+            print(f"::error title=Real fare collection degraded::{problem}")
+            return 1
+        return 0
     finally:
         db.close()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

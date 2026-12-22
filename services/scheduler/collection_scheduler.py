@@ -1,6 +1,7 @@
 """Automated Collection Scheduler for multi-route, multi-horizon search jobs (PRD Section 14, 39)."""
 
 import datetime
+from collections import Counter
 from typing import Any, Dict, Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -25,18 +26,26 @@ from services.collectors.ota import (  # noqa: F401
     yatra_scraper,
 )
 from services.collectors.ota.registry import get_approved_ota_scrapers
-from services.collectors.real_fare_normalizer import RealFareNormalizer
+from services.collectors.real_fare_normalizer import RealFareNormalizer, is_modelled_quote
 
 
 class CollectionScheduler:
     """Orchestrates scheduled multi-horizon collection jobs across active domestic corridors."""
 
     HORIZONS = [1, 7, 15, 30, 45]
+    SLOT_HOURS = 6
 
     def __init__(self, connector: Optional[BaseConnector] = None):
         self.connector = connector
         self.scheduler = BackgroundScheduler()
         self.is_running = False
+
+    @classmethod
+    def snapshot_slot_start(cls, now: datetime.datetime) -> datetime.datetime:
+        """Start of the 6-hour UTC collection slot containing ``now``."""
+        return now.replace(
+            hour=now.hour - now.hour % cls.SLOT_HOURS, minute=0, second=0, microsecond=0
+        )
 
     def trigger_collection_cycle(
         self,
@@ -87,29 +96,21 @@ class CollectionScheduler:
         )
         db.commit()
 
-        # Freshness window, not "any time today": the collection workflow is
-        # meant to capture ~4 separate real intra-day price snapshots, not 1
-        # real collection plus a pile of no-op reruns. collect.yml now
-        # triggers *hourly* (not 4x/day at fixed times) specifically so a
-        # dropped/delayed GitHub cron firing isn't a single point of failure
-        # -- a ~6h collection window gets ~5-6 separate hourly chances to
-        # fire instead of one. This window is what turns those hourly
-        # check-ins back into ~4 real collections/day rather than 24: long
-        # enough to still cover the crash-resume case this check exists for
-        # (an unhandled Node/Playwright crash mid-run; the workflow's own
-        # timeout-minutes caps a single run at 3h) and to comfortably outlast
-        # the ~1h gap between consecutive hourly trigger attempts, short
-        # enough (< the ~6h real-world gap between collection windows) that
-        # the window reliably re-opens and the next due hourly check-in finds
-        # the previous jobs stale and genuinely re-collects.
-        freshness_cutoff = utcnow() - datetime.timedelta(hours=5, minutes=30)
+        # Each calendar day has four 6-hour snapshot slots (00, 06, 12 and 18
+        # UTC). A pair is done once it completes inside the current slot, so
+        # backup triggers and crash-resumes stay cheap no-ops while the next
+        # slot always re-collects everything. This replaces a rolling 5h30m
+        # window: a run lasts up to ~1h40m, so pairs finished late in one run
+        # were still "fresh" when the next began (on 2026-12-22 the 06:00 run
+        # skipped 32 of 50 pairs for that reason).
+        slot_start = self.snapshot_slot_start(utcnow())
         completed_today = {
             (row.route_id, row.advance_days)
             for row in db.query(CollectionJob.route_id, CollectionJob.advance_days).filter(
                 CollectionJob.search_date == search_date,
                 CollectionJob.source_id == source_id,
                 CollectionJob.status == "COMPLETED",
-                func.coalesce(CollectionJob.completed_at, CollectionJob.created_at) >= freshness_cutoff,
+                func.coalesce(CollectionJob.completed_at, CollectionJob.created_at) >= slot_start,
             )
         }
 
@@ -118,8 +119,16 @@ class CollectionScheduler:
         jobs_failed = 0
         jobs_skipped_already_done = 0
         total_quotes = 0
+        real_quotes_by_source: Counter = Counter()
+        jobs_without_real_quotes = 0
 
         from services.collectors.dual_feed_runner import run_dual_feed_collection
+
+        # Built once per cycle so each scraper keeps its circuit-breaker state
+        # between jobs. Rebuilding them per job reset the failure count, so a
+        # dead site cost its full timeout on all 50 jobs. Skipped when a test
+        # passes an explicit connector, which keeps the suite off the network.
+        ota_scrapers = get_approved_ota_scrapers(db) if connector is None else []
 
         for route in routes:
             for horizon in self.HORIZONS:
@@ -163,13 +172,19 @@ class CollectionScheduler:
                         jobs_failed += 1
                 else:
                     # Production authentic dual-feed collection (Carrier Direct + Google Flights RPC Validator)
+                    real_quotes_in_job = 0
                     try:
                         reconciliation = run_dual_feed_collection(
                             route_code=route.route_code,
                             advance_days=horizon,
                             search_date=search_date,
                         )
-                        count = len(reconciliation.get("primary_observations", []))
+                        observations = reconciliation.get("primary_observations", [])
+                        count = len(observations)
+                        for q in observations:
+                            if not is_modelled_quote(q):
+                                real_quotes_by_source[q.get("feed_type", "UNKNOWN")] += 1
+                                real_quotes_in_job += 1
                         job.status = "COMPLETED"
                         job.completed_at = utcnow()
                         job.collected_quotes_count = count
@@ -197,11 +212,7 @@ class CollectionScheduler:
                     # is currently approved+enabled (see PRD US-014 -- adding
                     # a new permitted OTA means registering its scraper class
                     # and approving its DB row, not editing this loop).
-                    # Production-only: gated the same way as the dual-feed call
-                    # above (skipped when a test passes an explicit connector),
-                    # so the test suite stays hermetic -- no real Playwright
-                    # browser launches during `trigger_collection_cycle` tests.
-                    for ota in get_approved_ota_scrapers(db):
+                    for ota in ota_scrapers:
                         try:
                             ota_quotes = ota.scrape_corridor(
                                 origin_airport=route.route_code.split("-")[0],
@@ -212,7 +223,7 @@ class CollectionScheduler:
                             )
                             real_ota_quotes = [
                                 q for q in ota_quotes if q.get("feed_type") == "OTA_AGGREGATOR"
-                                and q.get("extraction_method") != "CALIBRATED_MODEL"
+                                and not is_modelled_quote(q)
                             ]
                             if real_ota_quotes:
                                 persisted = RealFareNormalizer.normalize_and_persist_observations(
@@ -223,11 +234,15 @@ class CollectionScheduler:
                                     advance_days=horizon,
                                 )
                                 total_quotes += len(persisted)
+                                real_quotes_by_source[ota.source_name] += len(persisted)
+                                real_quotes_in_job += len(persisted)
                         except Exception as e:
                             print(
                                 f"[!] Warning: {ota.source_name} OTA collection failed for "
                                 f"{route.route_code} T+{horizon}: {e}"
                             )
+                    if real_quotes_in_job == 0:
+                        jobs_without_real_quotes += 1
                 db.commit()
 
         # Chain automated DailyIndexCalculatorService, CarrierInflationService, and VolatilityService
@@ -279,7 +294,10 @@ class CollectionScheduler:
             "jobs_skipped_already_done": jobs_skipped_already_done,
             "jobs_success": jobs_success,
             "jobs_failed": jobs_failed,
+            "jobs_without_real_quotes": jobs_without_real_quotes,
             "total_quotes_ingested": total_quotes,
+            "real_quotes_ingested": sum(real_quotes_by_source.values()),
+            "real_quotes_by_source": dict(real_quotes_by_source),
             "indices_computed": len(computed_indices),
             "carrier_indices_computed": len(carrier_indices),
             "volatility_corridors_analyzed": volatility_records,

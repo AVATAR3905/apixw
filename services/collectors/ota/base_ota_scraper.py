@@ -65,7 +65,7 @@ class BaseOTAScraper(ABC):
         Public entrypoint. Checks circuit breaker, tries live collection,
         falls back to calibrated realistic simulation if blocked or offline.
         """
-        if self.circuit_breaker.state == "OPEN":
+        if not self.circuit_breaker.allow_request():
             logger.warning(f"Circuit breaker tripped for {self.source_name}. Bypassing.")
             return []
 

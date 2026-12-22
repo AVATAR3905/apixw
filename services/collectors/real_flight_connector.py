@@ -22,6 +22,7 @@ from services.collectors.circuit_breaker import (
     CollectorException,
 )
 from services.collectors.drift_detector import FareSchemaDriftDetector, record_drift
+from services.collectors.google_flights_parser import parse_google_flights
 from services.collectors.response_cache import get_fare_cache
 
 logger = logging.getLogger(__name__)
@@ -75,7 +76,8 @@ class RealFlightRPCConnector:
             return []
 
         def _fetch():
-            from fast_flights import FlightQuery, Passengers, create_query, get_flights
+            from fast_flights import FlightQuery, Passengers, create_query
+            from fast_flights.fetcher import fetch_flights_html
 
             query = create_query(
                 flights=[
@@ -90,7 +92,7 @@ class RealFlightRPCConnector:
                 passengers=Passengers(adults=1),
                 currency="INR",
             )
-            return get_flights(query)
+            return parse_google_flights(fetch_flights_html(query))
 
         cache_key = f"rpc:{origin_airport.upper()}:{destination_airport.upper()}:{travel_date_str}"
         cache = get_fare_cache()
@@ -110,42 +112,16 @@ class RealFlightRPCConnector:
         raw_items = []
 
         for r in results:
-            if not r.flights:
-                continue
-
-            first_leg = r.flights[0]
-            airline_name = r.airlines[0] if r.airlines else "Unknown"
-
-            # Map airline name to IATA code
-            carrier_code = self._map_carrier_name_to_code(airline_name)
-
-            flight_no = f"{carrier_code}-{getattr(first_leg, 'flight_number', '101')}"
-            if not flight_no or "None" in flight_no:
-                plane_str = getattr(first_leg, "plane_type", "A320") or "A320"
-                flight_no = f"{carrier_code}-{abs(hash(airline_name + plane_str)) % 899 + 100}"
-
-            dep_dt = getattr(first_leg, "departure", None)
-            dep_time_str = (
-                f"{dep_dt.time[0]:02d}:{dep_dt.time[1]:02d}"
-                if dep_dt and hasattr(dep_dt, "time")
-                else "08:00"
-            )
-
             quote_data = {
                 "source": "RPC_VALIDATOR_FALLBACK",
                 "origin_airport": origin_airport.upper(),
                 "destination_airport": destination_airport.upper(),
                 "travel_date": travel_date_str,
                 "advance_purchase_days": advance_days,
-                "carrier_code": carrier_code,
-                "carrier_name": airline_name,
-                "flight_number": flight_no,
-                "departure_time": dep_time_str,
-                "stops": len(r.flights) - 1,
-                "total_fare": float(r.price),
                 "cabin_class": "ECONOMY",
                 "fare_family": "BASIC",
                 "extraction_method": "RPC",
+                **r,
             }
             quotes.append(quote_data)
             raw_items.append(quote_data)
@@ -161,22 +137,6 @@ class RealFlightRPCConnector:
         # Persist raw payload with SHA-256 hash
         self._store_raw_payload(db, raw_items, origin_airport, destination_airport, travel_date_str)
         return quotes
-
-    def _map_carrier_name_to_code(self, name: str) -> str:
-        name_lower = name.lower()
-        if "indigo" in name_lower:
-            return "6E"
-        elif "air india express" in name_lower:
-            return "IX"
-        elif "air india" in name_lower:
-            return "AI"
-        elif "spicejet" in name_lower:
-            return "SG"
-        elif "akasa" in name_lower:
-            return "QP"
-        elif "vistara" in name_lower:
-            return "AI"  # Integrated into Air India
-        return "6E"
 
     def _store_raw_payload(
         self,

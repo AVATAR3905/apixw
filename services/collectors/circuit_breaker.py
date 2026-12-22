@@ -70,18 +70,21 @@ class CircuitBreaker:
         self.last_failure_time: Optional[float] = None
         self.last_success_time: Optional[float] = None
 
+    def allow_request(self) -> bool:
+        """False while OPEN. Moves to HALF_OPEN once the recovery timeout has passed."""
+        if self.state != "OPEN":
+            return True
+        if self.last_failure_time and (
+            time.time() - self.last_failure_time >= self.recovery_timeout_seconds
+        ):
+            self.state = "HALF_OPEN"
+            return True
+        return False
+
     def call(self, func: Callable[..., Any], db: Optional[Session] = None, *args, **kwargs) -> Any:
         """Executes the collector function wrapped in circuit breaker and bounded retry policy."""
-        now = time.time()
-
-        # Check circuit state
-        if self.state == "OPEN":
-            if self.last_failure_time and (
-                now - self.last_failure_time >= self.recovery_timeout_seconds
-            ):
-                self.state = "HALF_OPEN"
-            else:
-                raise CircuitBreakerOpenError(self.source_name)
+        if not self.allow_request():
+            raise CircuitBreakerOpenError(self.source_name)
 
         attempt = 0
         last_exception = None
