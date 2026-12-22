@@ -34,7 +34,9 @@ def test_market_briefing_service():
             "SpiceJet",
             "Akasa Air",
         )
-        assert data["carrier_power"]["value_leader_min_fare"] > 1000.0
+        # Only fares from the last 7 days count, so an old test database has none.
+        min_fare = data["carrier_power"]["value_leader_min_fare"]
+        assert min_fare is None or min_fare > 1000.0
         assert data["carrier_power"]["carrier_spread_pts"] >= 0.0
 
         # 3. Volatility
@@ -71,3 +73,39 @@ def test_market_briefing_api_endpoint():
     assert len(payload["volatility"]["top_surge_corridors"]) >= 1
     assert payload["lead_time"]["surge_multiplier"] >= 1.0
     assert "retail_context" in payload["narrative"]
+
+
+def test_briefing_has_no_figures_when_there_is_no_data():
+    """An empty database must not produce numbers, whichever they are."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from packages.schemas.models import Base
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as empty:
+        data = MarketBriefingService.get_market_briefing(empty)
+
+    figures = {**data["headline"], **data["carrier_power"], **data["lead_time"]}
+    labels = {"anchor_horizon", "route_code"}
+    assert {k: v for k, v in figures.items() if v and k not in labels} == {}
+    assert data["volatility"]["average_network_spread_pct"] is None
+    for name in ("retail_context", "carrier_summary", "elasticity_summary", "microstructure"):
+        assert data["narrative"][name] == "Not enough collected data yet."
+
+
+def test_briefing_uses_the_real_lead_time_curve():
+    from apps.api.routers.api_v1 import get_lead_time_analytics
+
+    db = SessionLocal()
+    try:
+        curve = {
+            p["advance_days"]: p["price"]
+            for p in get_lead_time_analytics(route_code="DEL-BOM", db=db)["lead_time_curve"]
+        }
+        lead_time = MarketBriefingService.get_market_briefing(db)["lead_time"]
+        assert curve[1] and lead_time["t1_price"] == round(curve[1], 0)
+        assert lead_time["t30_price"] == round(curve[30], 0)
+    finally:
+        db.close()

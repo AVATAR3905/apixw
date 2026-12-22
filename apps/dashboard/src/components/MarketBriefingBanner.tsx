@@ -262,10 +262,10 @@ export function MarketBriefingBanner({
                   Econometric Validation & Inflation Tracking
                 </span>
                 <p className="mt-1">
-                  Official retrospective ticketing surveys often miss real-time volatility. The Phoenix index anchored strictly at <span className="text-orange-400 font-mono font-semibold">T+15</span> provides an unpooled, standardized benchmark that correlates tightly with official CPI (<span className="text-orange-400 font-mono font-semibold">r = 0.997</span>) while delivering continuous forward-looking visibility.
+                  Official retrospective ticketing surveys often miss real-time volatility. The Phoenix index anchored strictly at <span className="text-orange-400 font-mono font-semibold">T+15</span> provides an unpooled, standardized benchmark updated daily.
                 </p>
                 <p className="mt-2 text-slate-400">
-                  Aviation Turbine Fuel (ATF) revisions from IOCL remain decoupled from short-term passenger ticket quotes due to airline 12–18 month hedging buffers, confirming that current tariff surges are driven by capacity management rather than fuel spot costs.
+                  {briefing?.narrative?.monetary_policy ?? "Official CPI comparison not loaded."}
                 </p>
               </div>
 

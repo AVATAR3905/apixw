@@ -224,6 +224,18 @@
           </div>
         </div>
       </div>
+
+      <div class="glass mt-5 rounded-[30px] p-5 md:p-7">
+        <div class="text-xs font-semibold uppercase tracking-[.14em] text-muted">Official comparison</div>
+        <div class="mt-1 text-xl font-semibold">This index and MoSPI's airfare CPI</div>
+        <p id="cpiSummary" class="mt-2 text-sm text-muted">Loading the official series…</p>
+        <div class="chart-box mt-5"><canvas id="cpiChart"></canvas></div>
+        <p class="mt-3 text-xs text-muted">
+          Monthly averages, first shared month = 100, taxes included. MoSPI's series is the CPI item
+          "Airfare" (domestic, All India, 2024=100) and appears around the 12th of the next month. It
+          measures fares differently, so compare the direction, not the level.
+        </p>
+      </div>
     </section>
 
     <!-- ROUTES -->
@@ -304,21 +316,12 @@
   let routes = [];
   let farePage = 1;
 
-  const mock = {
-    routes: [
-      {origin_iata:'DEL',destination_iata:'BOM',distance_km:1148,dgca_traffic_weight:.18,is_proxy_weight:false,is_active:true},
-      {origin_iata:'DEL',destination_iata:'BLR',distance_km:1740,dgca_traffic_weight:.16,is_proxy_weight:false,is_active:true},
-      {origin_iata:'BOM',destination_iata:'BLR',distance_km:838,dgca_traffic_weight:.14,is_proxy_weight:false,is_active:true},
-      {origin_iata:'DEL',destination_iata:'HYD',distance_km:1269,dgca_traffic_weight:.10,is_proxy_weight:true,is_active:true},
-      {origin_iata:'BOM',destination_iata:'DEL',distance_km:1148,dgca_traffic_weight:.18,is_proxy_weight:false,is_active:true}
-    ]
-  };
-
   function showError(msg) {
     const el = $('#errorBar');
     el.textContent = msg;
     el.classList.remove('hidden');
   }
+  const OFFLINE='The API did not answer, so there is nothing to show here. Try again in a moment.';
   function clearError(){ $('#errorBar').classList.add('hidden'); }
   async function api(path, options={}) {
     const url = API_BASE + path;
@@ -387,22 +390,24 @@
 
   async function loadRoutes(){
     try { routes = await api('/routes'); clearError(); }
-    catch(e) { routes = mock.routes; showError('API not connected. Showing a polished demo state -- check that the backend is reachable.'); }
+    catch(e) { routes = []; showError(OFFLINE); }
     populateRoutes();
     $('#statRoutes').textContent = routes.length;
   }
 
   async function overview(){
     let data;
-    // /index/headline never existed on this API (it 404'd, silently falling
-    // back to fakeSeries() every time -- this whole chart was fake data).
-    // /index/dual-series is the real endpoint and returns headline+core
+    // /index/dual-series returns headline+core
     // together in one call, so there's no separate Core fetch to fail either.
     try { data=await api('/api/v1/index/dual-series'); clearError(); }
     catch(e){
-      data={rows:fakeSeries().points.map(p=>({date:p.index_date,headline:p.index_value,core:null}))};
-      showError('API not connected. Showing a polished demo state -- check that the backend is reachable.');
+      showError(OFFLINE);
+      $('#overviewHeadline').textContent='Index not available right now';
+      $('#statHealth').textContent='Offline';
+      $('#healthPill').innerHTML='<span class="h-2 w-2 rounded-full bg-amberx"></span><span>API unreachable</span>';
+      return;
     }
+    officialCpi();
     const dailyRows=data.rows||[];
     if(!dailyRows.length) return;
     // Hero stat always reflects the true latest real day, regardless of the
@@ -412,7 +417,9 @@
     const latestDaily=dailyRows[dailyRows.length-1];
     $('#statIndex').textContent=Number(latestDaily.headline).toFixed(1);
     $('#heroIndex').textContent=Number(latestDaily.headline).toFixed(1);
-    $('#heroDate').textContent=latestDaily.date||'';
+    // A day with too few real fares gets no index value, so the latest one can be old.
+    const age=Math.floor((Date.now()-new Date(latestDaily.date+'T00:00:00Z'))/864e5);
+    $('#heroDate').textContent=latestDaily.date+(age>1?` · ${age} days old`:'');
 
     const freq=$('#ovFrequency').value;
     // Daily view: last 30 *calendar* days, not the full history back to the
@@ -437,14 +444,29 @@
       $('#statHealth').textContent='Healthy';
       $('#healthPill').innerHTML='<span class="h-2 w-2 rounded-full bg-emerald-500"></span><span>API healthy</span>';
     } catch {
-      $('#statHealth').textContent='Demo';
-      $('#healthPill').innerHTML='<span class="h-2 w-2 rounded-full bg-amberx"></span><span>Demo mode</span>';
+      $('#statHealth').textContent='Offline';
+      $('#healthPill').innerHTML='<span class="h-2 w-2 rounded-full bg-amberx"></span><span>API unreachable</span>';
     }
   }
-  function fakeSeries(){
-    const n=24, arr=[]; let v=100;
-    for(let i=0;i<n;i++){v += (Math.random()-.43)*3; arr.push({index_date:`2026-${String(Math.floor(i/2)+1).padStart(2,'0')}-${i%2?'20':'05'}`,index_value:v});}
-    return {points:arr};
+  async function officialCpi(){
+    const box=$('#cpiSummary');
+    let d;
+    try { d=await api('/api/v1/validation'); }
+    catch(e){ box.textContent='The official comparison could not be loaded.'; return; }
+    const rows=d.comparative_series||[], m=d.metrics;
+    if(!rows.length){ box.textContent='No month is covered by both series yet.'; return; }
+    const moves=rows.filter(r=>r.prototype_change_pct!=null&&r.mospi_change_pct!=null);
+    const same=moves.filter(r=>(r.prototype_change_pct>0)===(r.mospi_change_pct>0)).length;
+    const partial=rows.filter(r=>!r.complete).map(r=>r.period);
+    box.textContent=`Both moved in the same direction in ${same} of ${moves.length} months. `+
+      (m.pearson_correlation_r!=null
+        ? `Correlation of monthly changes: ${m.pearson_correlation_r.toFixed(2)} over ${d.complete_periods_count} months.`
+        : `A correlation needs ${d.required_periods_count} complete months; there are ${d.complete_periods_count} so far.`)+
+      (partial.length?` Not complete in this index: ${partial.join(', ')}.`:'');
+    chart('cpiChart',rows.map(r=>r.period),[
+      ds('This index',rows.map(r=>r.prototype_rebased),{fill:false,tension:0}),
+      ds('MoSPI airfare CPI',rows.map(r=>r.mospi_rebased),{borderColor:'#b76e3d',pointBackgroundColor:'#b76e3d',fill:false,tension:0})
+    ]);
   }
   async function renderRoutes(){
     let data; try{data=await api('/routes');}catch{data=routes;}
@@ -453,7 +475,7 @@
   }
   async function routeIndex(){
     let data; try{data=await api('/index?'+params({route:$('#riRoute').value,frequency:$('#riFrequency').value,advance_purchase_days:$('#riApd').value,aggregation_method:$('#riMethod').value}));}
-    catch{data={points:fakeSeries().points};}
+    catch{ showError(OFFLINE); data={points:[]}; }
     const pts=data.points||[]; chart('routeChart',pts.map(p=>p.index_date),[ds($('#riRoute').value,pts.map(p=>Number(p.index_value)),{backgroundColor:'rgba(17,17,15,.07)'})]);
   }
   async function heatmap(){
@@ -461,10 +483,7 @@
     if(!from||!to)return;
     let data;
     try{data=await api('/analytics/heatmap?'+params({route,date_from:from,date_to:to}));}
-    catch{
-      const dates=[]; for(let i=0;i<12;i++){let d=new Date();d.setDate(d.getDate()-i);dates.push(d.toISOString().slice(0,10));}
-      data={route,cells:dates.flatMap(d=>[1,7,15,30,45].map(a=>({observation_date:d,advance_purchase_days:a,median_fare_inr:3500+(45-a)*55+Math.random()*1100})))};
-    }
+    catch{ showError(OFFLINE); $('#heatmap').innerHTML=''; $('#hmLegend').textContent=''; return; }
     const cells=data.cells||[], dates=[...new Set(cells.map(c=>c.observation_date))].sort().reverse(), apds=[...new Set(cells.map(c=>c.advance_purchase_days))].sort((a,b)=>a-b);
     const vals=cells.map(c=>Number(c.median_fare_inr??c.avg_fare_inr??c.min_fare_inr)); const lo=Math.min(...vals),hi=Math.max(...vals),span=hi-lo||1;
     const map=new Map(cells.map(c=>[c.observation_date+'|'+c.advance_purchase_days,c]));
@@ -476,7 +495,7 @@
   async function fares(){
     let data; const q={route:$('#faRoute').value,carrier:$('#faCarrier').value,date_from:$('#faFrom').value,date_to:$('#faTo').value,travel_date_from:$('#faTravFrom').value,travel_date_to:$('#faTravTo').value,page:farePage,page_size:50};
     try{data=await api('/fares/cleaned?'+params(q));}
-    catch{data={page:1,total:6,page_size:50,items:Array.from({length:6},(_,i)=>({id:i+1,observation_date:'2026-09-'+String(12-i).padStart(2,'0'),origin_iata:'DEL',destination_iata:'BOM',carrier_iata:i%2?'6E':'AI',flight_number:'0'+(100+i),fare_class:'Y',cabin_class:'economy',total_fare_inr:4200+i*480,has_full_breakdown:true,advance_purchase_days:[1,7,15,30][i%4],is_nonstop:true,travel_date:'2026-10-02',source:'dummy',is_outlier:false,is_imputed:false}))};}
+    catch{ showError(OFFLINE); data={page:1,total:0,page_size:50,items:[]}; }
     const items=data.items||[], pages=Math.max(1,Math.ceil(data.total/data.page_size));
     $('#fareSummary').textContent=`Page ${data.page} of ${pages} · ${data.total} cleaned observations`;
     $('#faPrev').disabled=data.page<=1; $('#faNext').disabled=data.page>=pages;

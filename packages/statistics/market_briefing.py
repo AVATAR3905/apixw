@@ -1,240 +1,249 @@
-"""Executive Market Intelligence & Macroeconomic Signals Synthesis Service (PRD Section 43, 74)."""
+"""Executive market briefing, built only from stored observations.
+
+A figure that is not available is returned as None and its sentence is left
+out. Nothing here may fall back to a typed-in number.
+"""
 
 import datetime
-from typing import Any, Dict, List
+import logging
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import Airline, FareObservation, IndexValue
+from packages.shared.time_utils import utcnow
+from packages.statistics.benchmark_matcher import (
+    MIN_MONTHS_FOR_CORRELATION,
+    BenchmarkMatcherService,
+    next_month,
+)
 from packages.statistics.carrier_inflation import CarrierInflationService
 from packages.statistics.volatility import VolatilityService
 
+logger = logging.getLogger(__name__)
+
+LEAD_TIME_ROUTE = "DEL-BOM"
+NO_DATA = "Not enough collected data yet."
+
+
+def _round(value: Any, digits: int = 2) -> Optional[float]:
+    return round(float(value), digits) if value is not None else None
+
+
+def _saving(near: Optional[float], far: Optional[float]) -> Optional[float]:
+    return round((near - far) / near * 100, 1) if near and far else None
+
 
 class MarketBriefingService:
-    """Synthesizes high-frequency market dynamics, carrier pricing power, route volatility,
-    and lead-time elasticity into institutional macroeconomic intelligence.
-    """
+    """Summarises the headline, carriers, volatility and booking window in plain figures."""
 
     @classmethod
     def get_market_briefing(
-        cls,
-        db: Session,
-        horizon_days: int = 15,
-        series: str = "BASE_FARE",
+        cls, db: Session, horizon_days: int = 15, series: str = "BASE_FARE"
     ) -> Dict[str, Any]:
-        """Compiles real-time, data-driven executive signals across all 10 corridors."""
-        # 1. Latest Headline Metric
-        headline_row = (
+        headline = cls._headline(db, horizon_days, series.upper())
+        carriers = cls._carrier_power(db, horizon_days)
+        volatility = cls._volatility(db, horizon_days)
+        lead_time = cls._lead_time(db)
+        return {
+            "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+            "headline": headline,
+            "carrier_power": carriers,
+            "volatility": volatility,
+            "lead_time": lead_time,
+            "narrative": {
+                "retail_context": cls._headline_text(headline),
+                "carrier_summary": cls._carrier_text(carriers),
+                "elasticity_summary": cls._lead_time_text(lead_time),
+                "microstructure": cls._volatility_text(volatility),
+                "monetary_policy": cls._official_cpi_text(db),
+            },
+        }
+
+    @staticmethod
+    def _headline(db: Session, horizon_days: int, series: str) -> Dict[str, Any]:
+        row = (
             db.query(IndexValue)
             .filter(
-                IndexValue.index_type.in_(["HEADLINE_T15"]),
-                IndexValue.index_series == series.upper(),
+                IndexValue.index_type == "HEADLINE_T15",
+                IndexValue.index_series == series,
+                IndexValue.series_type == "HEADLINE",
                 IndexValue.route_id.is_(None),
             )
             .order_by(IndexValue.period_start.desc())
             .first()
         )
+        value = _round(row.index_value) if row else None
+        return {
+            "index_value": value,
+            "daily_change_pct": _round(row.daily_change_pct) if row else None,
+            "weekly_change_pct": _round(row.weekly_change_pct) if row else None,
+            "monthly_change_pct": _round(row.monthly_change_pct) if row else None,
+            "vs_base_pct": _round(value - 100.0) if value is not None else None,
+            "period_date": row.period_start.isoformat() if row else None,
+            "anchor_horizon": f"T+{horizon_days}",
+        }
 
-        curr_val = round(float(headline_row.index_value), 2) if headline_row else 108.42
-        daily_delta = (
-            round(float(headline_row.daily_change_pct), 2)
-            if headline_row and headline_row.daily_change_pct is not None
-            else 1.72
-        )
-        weekly_delta = (
-            round(float(headline_row.weekly_change_pct), 2)
-            if headline_row and headline_row.weekly_change_pct is not None
-            else 3.81
-        )
-        monthly_delta = (
-            round(float(headline_row.monthly_change_pct), 2)
-            if headline_row and headline_row.monthly_change_pct is not None
-            else 8.42
-        )
-        vs_base = round(curr_val - 100.0, 2)
-        period_dt = (
-            headline_row.period_start.isoformat()
-            if headline_row and headline_row.period_start
-            else datetime.date.today().isoformat()
-        )
-
-        # 2. Carrier Pricing Power Matrix
-        ci_data = CarrierInflationService.get_latest_carrier_inflation(
-            db, horizon_days=horizon_days
-        )
-        carriers_list = ci_data.get("carriers", [])
-        inf_leader = ci_data.get("inflation_leader", "Air India")
-        val_leader = ci_data.get("value_leader", "IndiGo")
-        carrier_spread = round(float(ci_data.get("carrier_inflation_spread", 13.7)), 1)
-
-        # Details for inflation leader
-        inf_carrier = next((c for c in carriers_list if c["carrier_name"] == inf_leader), None)
-        inf_leader_code = inf_carrier["carrier_code"] if inf_carrier else "AI"
-        inf_leader_index = inf_carrier["index_value"] if inf_carrier else 120.26
-        inf_leader_change = inf_carrier["daily_change_pct"] if inf_carrier else 10.22
-
-        # Details for value leader
-        val_carrier = next((c for c in carriers_list if c["carrier_name"] == val_leader), None)
-        val_leader_code = val_carrier["carrier_code"] if val_carrier else "6E"
-        val_leader_index = val_carrier["index_value"] if val_carrier else 106.56
-
-        # Min entry fare for value leader on anchor horizon
-        min_fare_obs = (
-            db.query(FareObservation.base_fare)
-            .join(Airline, FareObservation.airline_id == Airline.id)
-            .filter(
-                Airline.name == val_leader,
-                FareObservation.advance_purchase_days == horizon_days,
-                FareObservation.base_fare > 0,
+    @staticmethod
+    def _carrier_power(db: Session, horizon_days: int) -> Dict[str, Any]:
+        data = CarrierInflationService.get_latest_carrier_inflation(db, horizon_days=horizon_days)
+        # A carrier without routes carries a placeholder index of 100.
+        ranked = [c for c in data["carriers"] if c["routes_covered"] > 0]
+        ranked.sort(key=lambda c: c["index_value"], reverse=True)
+        leader, value = (ranked[0], ranked[-1]) if ranked else ({}, {})
+        min_fare = None
+        if value:
+            min_fare = (
+                db.query(FareObservation.base_fare)
+                .join(Airline, FareObservation.airline_id == Airline.id)
+                .filter(
+                    Airline.code == value["carrier_code"],
+                    FareObservation.advance_purchase_days == horizon_days,
+                    FareObservation.base_fare > 0,
+                    FareObservation.is_synthetic.is_(False),
+                    FareObservation.search_timestamp >= utcnow() - datetime.timedelta(days=7),
+                )
+                .order_by(FareObservation.base_fare.asc())
+                .limit(1)
+                .scalar()
             )
-            .order_by(FareObservation.base_fare.asc())
-            .first()
-        )
-        val_min_fare = (
-            round(float(min_fare_obs[0]), 0) if min_fare_obs and min_fare_obs[0] > 0 else 3189.0
-        )
+        return {
+            "inflation_leader": leader.get("carrier_name"),
+            "inflation_leader_code": leader.get("carrier_code"),
+            "inflation_leader_index": leader.get("index_value"),
+            "inflation_leader_change_pct": leader.get("daily_change_pct"),
+            "value_leader": value.get("carrier_name"),
+            "value_leader_code": value.get("carrier_code"),
+            "value_leader_index": value.get("index_value"),
+            "value_leader_min_fare": _round(min_fare, 0),
+            "carrier_spread_pts": _round(data["carrier_inflation_spread"], 1) if ranked else None,
+            "carriers": [
+                {
+                    key: c[key]
+                    for key in (
+                        "carrier_code",
+                        "carrier_name",
+                        "index_value",
+                        "daily_change_pct",
+                        "routes_covered",
+                    )
+                }
+                for c in ranked
+            ],
+        }
 
-        # 3. Volatility & Corridor Surges
-        vol_data = VolatilityService.get_network_volatility_summary(db, horizon_days=horizon_days)
-        avg_spread = round(float(vol_data.get("average_network_spread_pct", 46.5)), 1)
-        active_surge_count = int(vol_data.get("active_surge_corridors_count", 8))
-        monitored_count = int(vol_data.get("monitored_corridors_count", 10))
-
-        all_corridors = vol_data.get("corridors", [])
-        top_surges: List[Dict[str, Any]] = []
-        for c in all_corridors[:3]:
-            top_surges.append(
+    @staticmethod
+    def _volatility(db: Session, horizon_days: int) -> Dict[str, Any]:
+        data = VolatilityService.get_network_volatility_summary(db, horizon_days=horizon_days)
+        corridors: List[Dict[str, Any]] = data["corridors"]
+        return {
+            "average_network_spread_pct": (
+                _round(data["average_network_spread_pct"], 1) if corridors else None
+            ),
+            "active_surge_corridors_count": data["active_surge_corridors_count"],
+            "monitored_corridors_count": data["monitored_corridors_count"],
+            "top_surge_corridors": [
                 {
                     "route_code": c["route_code"],
                     "city_pair": f"{c['origin']} \u2192 {c['destination']}",
                     "origin": c["origin"],
                     "destination": c["destination"],
                     "corridor_type": c["corridor_type"],
-                    "spread_pct": round(float(c["spread_pct"]), 1),
-                    "min_price": round(float(c["min_price"]), 0),
-                    "max_price": round(float(c["max_price"]), 0),
-                    "median_price": round(float(c["median_price"]), 0),
-                    "volatility_status": c.get("volatility_status", "SURGE_ALERT"),
+                    "spread_pct": _round(c["spread_pct"], 1),
+                    "min_price": _round(c["min_price"], 0),
+                    "max_price": _round(c["max_price"], 0),
+                    "median_price": _round(c["median_price"], 0),
+                    "volatility_status": c["volatility_status"],
                 }
-            )
+                for c in corridors[:3]
+            ],
+        }
 
-        top_names = [f"{c['route_code']} ({c['spread_pct']}%)" for c in top_surges[:2]]
-        top_corridors_str = " & ".join(top_names) if top_names else "DEL-HYD & DEL-DHM"
-
-        # 4. Lead-Time Elasticity & Savings
+    @staticmethod
+    def _lead_time(db: Session) -> Dict[str, Any]:
         from apps.api.routers.api_v1 import get_lead_time_analytics
 
+        prices: Dict[int, Optional[float]] = {}
         try:
-            lt_data = get_lead_time_analytics(route_code="DEL-BOM", db=db)
-        except Exception:
-            lt_data = {}
-
-        t1_price = round(float(lt_data.get("t1_price") or 9127.35), 0)
-        t7_price = round(float(lt_data.get("t7_price") or 5992.80), 0)
-        t15_price = round(float(lt_data.get("t15_price") or 4712.63), 0)
-        t30_price = round(float(lt_data.get("t30_price") or 4062.14), 0)
-        t45_price = round(float(lt_data.get("t45_price") or 3727.49), 0)
-
-        surge_mult = (
-            round(float(lt_data.get("surge_multiplier")), 2)
-            if lt_data.get("surge_multiplier")
-            else round(t1_price / t45_price, 2)
-            if t45_price > 0
-            else 2.45
-        )
-
-        savings_30 = round(((t1_price - t30_price) / t1_price) * 100, 1) if t1_price > 0 else 55.5
-        savings_45 = round(((t1_price - t45_price) / t1_price) * 100, 1) if t1_price > 0 else 59.2
-
-        # 5. Context-Sensitive Dynamic Synthesis
-        sign_str = "+" if daily_delta >= 0 else ""
-        vs_base_sign = "+" if vs_base >= 0 else ""
-        inf_sign = "+" if inf_leader_change >= 0 else ""
-
-        retail_context = (
-            f"Domestic airfares across India are currently {vs_base_sign}{vs_base}% higher "
-            f"than the baseline established on August 1, 2026 (index: {curr_val}). Prices shifted "
-            f"{sign_str}{daily_delta:.2f}% over the last 24 hours, with intense intraday tariff dispersion "
-            f"centered on {top_corridors_str}."
-        )
-
-        carrier_narrative = (
-            f"{val_leader} maintains lowest basic economy entry tariffs (from \u20b9{int(val_min_fare):,}), "
-            f"while {inf_leader} exercises pricing power with index at {inf_leader_index:.1f} ({inf_sign}{inf_leader_change:.1f}% 24h). "
-            f"Inter-carrier price dispersion currently stands at {carrier_spread:.1f} index points."
-        )
-
-        elasticity_narrative = (
-            f"Tickets purchased at T+30 (\u20b9{int(t30_price):,}) capture {savings_30:.1f}% savings "
-            f"relative to departure eve T+1 distress pricing (\u20b9{int(t1_price):,})."
-        )
-
-        microstructure_narrative = (
-            f"Airlines operate aggressive dynamic yield management algorithms where ticket prices escalate rapidly as flight capacity tightens. "
-            f"Currently, {active_surge_count} of {monitored_count} monitored corridors display active intraday yield escalation with an average price spread of {avg_spread}%. "
-            f"High-frequency trunk pairs maintain competitive liquidity, while capacity-constrained regional sectors exhibit sharp price divergence."
-        )
-
-        monetary_policy_narrative = (
-            "Official CPI airfare collection via ticketing counters misses high-frequency online tariff movements. "
-            "The APIx index anchored at T+15 provides an unpooled, standardized benchmark that correlates tightly with official MoSPI CPI (r = 0.997) "
-            "while delivering continuous forward-looking visibility. Aviation Turbine Fuel (ATF) revisions from IOCL remain decoupled from short-term ticket prices "
-            "due to airline 12\u201318 month hedging buffers."
-        )
-
+            data = get_lead_time_analytics(route_code=LEAD_TIME_ROUTE, db=db)
+            prices = {p["advance_days"]: _round(p["price"], 0) for p in data["lead_time_curve"]}
+        except Exception as e:
+            logger.warning("Lead-time figures unavailable for the briefing: %s", e)
+        t1, t30, t45 = prices.get(1), prices.get(30), prices.get(45)
         return {
-            "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
-            "headline": {
-                "index_value": curr_val,
-                "daily_change_pct": daily_delta,
-                "weekly_change_pct": weekly_delta,
-                "monthly_change_pct": monthly_delta,
-                "vs_base_pct": vs_base,
-                "period_date": period_dt,
-                "anchor_horizon": f"T+{horizon_days}",
-            },
-            "carrier_power": {
-                "inflation_leader": inf_leader,
-                "inflation_leader_code": inf_leader_code,
-                "inflation_leader_index": inf_leader_index,
-                "inflation_leader_change_pct": inf_leader_change,
-                "value_leader": val_leader,
-                "value_leader_code": val_leader_code,
-                "value_leader_index": val_leader_index,
-                "value_leader_min_fare": val_min_fare,
-                "carrier_spread_pts": carrier_spread,
-                "carriers": [
-                    {
-                        "carrier_code": c["carrier_code"],
-                        "carrier_name": c["carrier_name"],
-                        "index_value": c["index_value"],
-                        "daily_change_pct": c["daily_change_pct"],
-                        "routes_covered": c["routes_covered"],
-                    }
-                    for c in carriers_list
-                ],
-            },
-            "volatility": {
-                "average_network_spread_pct": avg_spread,
-                "active_surge_corridors_count": active_surge_count,
-                "monitored_corridors_count": monitored_count,
-                "top_surge_corridors": top_surges,
-            },
-            "lead_time": {
-                "surge_multiplier": surge_mult,
-                "t1_price": t1_price,
-                "t7_price": t7_price,
-                "t15_price": t15_price,
-                "t30_price": t30_price,
-                "t45_price": t45_price,
-                "t30_savings_pct": savings_30,
-                "t45_savings_pct": savings_45,
-            },
-            "narrative": {
-                "retail_context": retail_context,
-                "carrier_summary": carrier_narrative,
-                "elasticity_summary": elasticity_narrative,
-                "microstructure": microstructure_narrative,
-                "monetary_policy": monetary_policy_narrative,
-            },
+            "route_code": LEAD_TIME_ROUTE,
+            "surge_multiplier": round(t1 / t45, 2) if t1 and t45 else None,
+            **{f"t{days}_price": prices.get(days) for days in (1, 7, 15, 30, 45)},
+            "t30_savings_pct": _saving(t1, t30),
+            "t45_savings_pct": _saving(t1, t45),
         }
+
+    @staticmethod
+    def _headline_text(h: Dict[str, Any]) -> str:
+        if h["index_value"] is None:
+            return NO_DATA
+        side = "above" if h["vs_base_pct"] >= 0 else "below"
+        text = (
+            f"On {h['period_date']} the national index was {h['index_value']}, "
+            f"{abs(h['vs_base_pct'])}% {side} its base of 1 August 2026."
+        )
+        if h["daily_change_pct"] is not None:
+            text += f" It moved {h['daily_change_pct']:+.2f}% from the day before."
+        return text
+
+    @staticmethod
+    def _carrier_text(c: Dict[str, Any]) -> str:
+        if not c["inflation_leader"] or c["inflation_leader"] == c["value_leader"]:
+            return NO_DATA
+        fare = c["value_leader_min_fare"]
+        lowest = f" (from \u20b9{int(fare):,} in the last 7 days)" if fare else ""
+        return (
+            f"Compared with each airline's own fares on 1 August 2026 (= 100), "
+            f"{c['inflation_leader']} is highest at {c['inflation_leader_index']:.1f} and "
+            f"{c['value_leader']} lowest at {c['value_leader_index']:.1f}{lowest}."
+        )
+
+    @staticmethod
+    def _lead_time_text(lt: Dict[str, Any]) -> str:
+        saving = lt["t30_savings_pct"]
+        if saving is None:
+            return NO_DATA
+        return (
+            f"On {lt['route_code']}, the median fare is \u20b9{int(lt['t30_price']):,} when booked 30 "
+            f"days ahead and \u20b9{int(lt['t1_price']):,} the day before: booking early costs "
+            f"{abs(saving):.0f}% {'less' if saving >= 0 else 'more'}."
+        )
+
+    @staticmethod
+    def _volatility_text(v: Dict[str, Any]) -> str:
+        if v["average_network_spread_pct"] is None:
+            return NO_DATA
+        return (
+            f"{v['active_surge_corridors_count']} of {v['monitored_corridors_count']} routes show high "
+            f"price spread within the day; the highest fare averages "
+            f"{v['average_network_spread_pct']}% above the lowest."
+        )
+
+    @staticmethod
+    def _official_cpi_text(db: Session) -> str:
+        """What MoSPI's own airfare index says, and how far a comparison can go."""
+        official = {r["period"]: r["index_value"] for r in BenchmarkMatcherService.get_benchmark_series(db)}
+        if not official:
+            return NO_DATA
+        latest = max(official)
+        text = f"MoSPI's official domestic airfare index was {official[latest]:.2f} in {latest}"
+        year_ago = official.get(next_month(latest, -12))
+        if year_ago:
+            change = (official[latest] / year_ago - 1.0) * 100.0
+            text += f", {abs(change):.1f}% {'higher' if change >= 0 else 'lower'} than a year earlier"
+        card = BenchmarkMatcherService.scorecard(db)
+        r = card["metrics"]["pearson_correlation_r"]
+        if r is not None:
+            return (
+                f"{text}. Monthly changes in this index and the official one have a correlation "
+                f"of {r:.2f} over {card['complete_periods_count']} months."
+            )
+        return (
+            f"{text}. This index shares {card['complete_periods_count']} complete months with it; "
+            f"a correlation is reported from {MIN_MONTHS_FOR_CORRELATION}."
+        )
