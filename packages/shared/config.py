@@ -131,7 +131,7 @@ class Settings(BaseSettings):
     # SkyscannerScraper raise and degrade to the tagged calibrated fallback.
     RAPIDAPI_KEY: str = ""
 
-    # Licensed backup for Google Flights, see services/collectors/google_flights_api.py.
+    # Google Flights results for cloud runs, see services/collectors/google_flights_api.py.
     SERPAPI_KEY: str = ""
     SERPAPI_HORIZONS: str = "15"  # comma-separated days ahead it may be used for
 

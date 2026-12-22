@@ -4,9 +4,13 @@ import datetime
 
 import pytest
 
+from database.session import SessionLocal
+from packages.schemas.models import CollectionJob, Route, Source
 from packages.shared.config import settings
+from packages.shared.time_utils import utcnow
 from services.collectors import google_flights_api, real_flight_connector
 from services.collectors.circuit_breaker import CircuitBreakerOpenError, CollectorException
+from services.collectors.dual_feed_runner import answered_today
 from services.collectors.real_flight_connector import RealFlightRPCConnector
 
 TRAVEL_DATE = datetime.date(2027, 1, 20)
@@ -73,11 +77,12 @@ class _Response:
         return self._body
 
 
-def _itinerary(number, price):
+def _itinerary(number, price, arrival="BOM"):
     leg = {
         "flight_number": number,
         "airline": "IndiGo",
         "departure_airport": {"id": "DEL", "time": "2027-01-20 06:05"},
+        "arrival_airport": {"id": arrival, "time": "2027-01-20 08:15"},
     }
     return {"flights": [leg], "price": price}
 
@@ -107,3 +112,53 @@ def test_api_errors_never_contain_the_key(monkeypatch):
     monkeypatch.setattr(google_flights_api.requests, "get", lambda *a, **k: _Response(401, {}))
     with pytest.raises(google_flights_api.GoogleFlightsApiError, match="HTTP 401"):
         google_flights_api.search("DEL", "BOM", TRAVEL_DATE, 15)
+
+
+def test_small_routes_share_one_paid_search(monkeypatch):
+    asked = []
+
+    def get(url, params, timeout):
+        asked.append(params)
+        return _Response(200, {"other_flights": [
+            _itinerary("6E 6050", 5101, "DHM"), _itinerary("AI 555", 10537, "MAA"),
+        ]})
+
+    monkeypatch.setattr(google_flights_api.requests, "get", get)
+    found = {
+        dest: [q["flight_number"] for q in google_flights_api.search("DEL", dest, TRAVEL_DATE, 15)]
+        for dest in ("MAA", "IXS", "DHM")
+    }
+    assert found == {"MAA": ["AI-555"], "IXS": [], "DHM": ["6E-6050"]}
+    assert asked[0]["arrival_id"] == "MAA,IXS,DHM"
+    assert asked[0] == asked[1] == asked[2]  # identical, so SerpApi charges only for the first
+
+
+def test_api_reports_why_it_failed(monkeypatch):
+    monkeypatch.setattr(settings, "SERPAPI_KEY", "secret")
+    body = {"search_metadata": {"status": "Error"}, "error": "Out of searches for secret"}
+    monkeypatch.setattr(google_flights_api.requests, "get", lambda *a, **k: _Response(200, body))
+    with pytest.raises(google_flights_api.GoogleFlightsApiError, match=r"Out of searches for \*\*\*"):
+        google_flights_api.search("DEL", "BOM", TRAVEL_DATE, 15)
+
+
+def test_a_pair_is_paid_for_once_a_day():
+    db = SessionLocal()
+    try:
+        today = utcnow().date()
+        route = db.query(Route).filter(Route.route_code == "DEL-DHM").one()
+        job = CollectionJob(
+            route_id=route.id, source_id=db.query(Source.id).first()[0], advance_days=44,
+            search_date=today, travel_date=today + datetime.timedelta(days=44), status="FAILED",
+        )
+        db.add(job)
+        db.flush()
+        assert answered_today(db, "DEL-DHM", 44) is False
+        job.status = "COMPLETED"  # Google answered, even if nothing was on sale
+        db.flush()
+        assert answered_today(db, "DEL-DHM", 44) is True
+        job.search_date = today - datetime.timedelta(days=1)
+        db.flush()
+        assert answered_today(db, "DEL-DHM", 44) is False
+    finally:
+        db.rollback()
+        db.close()

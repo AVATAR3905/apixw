@@ -15,7 +15,7 @@
 - **API**: https://apix-observatory-api.vercel.app — FastAPI deployed as a Vercel Python serverless function, redeploying automatically on every push to `main`.
 - **Dashboard**: https://apix-observatory-api.vercel.app/ui/ — the lightweight single-file viewer, served directly by the same deployed API (the Next.js dashboard under `apps/dashboard` is local-dev-only and is not deployed anywhere).
 - **Database**: a shared Neon Postgres instance. Collectors write straight into it, so the live site always reflects the latest collection with no manual step.
-- **Collection**: a home PC is the main collector and GitHub Actions is the backup, because Google Flights does not serve search results to GitHub's servers. Each pair is collected once per 6-hour slot and only observed fares are stored. Setup, rules and troubleshooting are in [RESTART.md](RESTART.md#how-collection-works).
+- **Collection**: GitHub Actions collects the headline fares through SerpApi, and an optional PC collector fills in all 50 pairs whenever it is on. Only observed fares are stored. Setup, rules and troubleshooting are in [RESTART.md](RESTART.md#how-collection-works).
 
 ---
 

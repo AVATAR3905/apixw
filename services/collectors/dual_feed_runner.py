@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 from database.session import SessionLocal
-from packages.schemas.models import FareObservation, Route
+from packages.schemas.models import CollectionJob, FareObservation, Route
 from packages.shared.time_utils import utcnow
 from packages.statistics.discrepancy_validator import CrossFeedDiscrepancyValidator
 from services.collectors import google_flights_api
@@ -24,16 +24,33 @@ from services.collectors.real_fare_normalizer import RealFareNormalizer, is_mode
 from services.collectors.real_flight_connector import RealFlightRPCConnector
 
 
-def has_recent_real_fare(db, route_code: str, advance_days: int, hours: int = 24) -> bool:
-    """True when any collector stored an observed fare for this pair in the last ``hours``."""
-    return (
+def answered_today(db, route_code: str, advance_days: int) -> bool:
+    """True when this pair needs no more searches this UTC day.
+
+    Either a collector stored an observed fare, or Google confirmed that none is
+    on sale. The index is daily, so counting by day rather than by the last 24
+    hours keeps a paid search from slipping one slot later each day.
+    """
+    today = utcnow().date()
+    has_fare = (
         db.query(FareObservation.id)
         .join(Route, FareObservation.route_id == Route.id)
         .filter(
             Route.route_code == route_code.upper(),
             FareObservation.advance_purchase_days == advance_days,
-            FareObservation.search_timestamp >= utcnow() - datetime.timedelta(hours=hours),
+            FareObservation.search_timestamp >= datetime.datetime.combine(today, datetime.time()),
             FareObservation.is_synthetic.is_(False),
+        )
+        .first()
+    )
+    return has_fare is not None or (
+        db.query(CollectionJob.id)
+        .join(Route, CollectionJob.route_id == Route.id)
+        .filter(
+            Route.route_code == route_code.upper(),
+            CollectionJob.advance_days == advance_days,
+            CollectionJob.search_date == today,
+            CollectionJob.status == "COMPLETED",
         )
         .first()
         is not None
@@ -181,13 +198,13 @@ def run_dual_feed_collection(
             print(f"      -> RPC feed unavailable, continuing with carrier-direct only ({e})")
             rpc_quotes = []
             rpc_error = str(e)
-            if google_flights_api.is_enabled_for(advance_days) and not has_recent_real_fare(
+            if google_flights_api.is_enabled_for(advance_days) and not answered_today(
                 db, route_code, advance_days
             ):
                 try:
                     rpc_quotes = google_flights_api.search(origin, dest, travel_date, advance_days)
                     rpc_error = None
-                    print("      -> Using the SerpApi backup for this pair.")
+                    print("      -> Using SerpApi for this pair.")
                 except google_flights_api.GoogleFlightsApiError as api_error:
                     rpc_error = f"{rpc_error}; {api_error}"
         print(f"      -> Collected {len(rpc_quotes)} live aggregator quotes for cross-validation.")

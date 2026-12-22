@@ -29,10 +29,13 @@ def real_data_problem(summary: dict) -> str | None:
 
     Judged on what the database holds for the last 24 hours, not on this run
     alone, so one collector may miss a slot as long as another one covers it.
+    Only the T+15 headline counts: it is what gets published, and the other
+    days-ahead values may be collected less often to stay within an API quota.
     """
-    covered, expected = summary["pairs_with_real_fares_24h"], summary["pairs_expected"]
+    covered = summary["headline_routes_with_real_fares_24h"]
+    expected = summary["headline_routes_expected"]
     if covered < expected / 2:
-        return f"only {covered} of {expected} route/horizon pairs have a real fare from the last 24h"
+        return f"only {covered} of {expected} routes have a real T+15 fare from the last 24h"
     return None
 
 

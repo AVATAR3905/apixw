@@ -1,10 +1,13 @@
-"""Google Flights results through SerpApi, a licensed API (https://serpapi.com/google-flights-api).
+"""Google Flights results through SerpApi (https://serpapi.com/google-flights-api).
 
 Google does not serve search results to datacenter addresses such as GitHub's
-runners, so a cloud run cannot read the page itself. This is the backup for
-those runs. It is off unless ``SERPAPI_KEY`` is set, and to stay inside a small
-monthly quota it is only used for ``SERPAPI_HORIZONS`` (the T+15 headline by
-default) when a pair has had no real fare for 24 hours.
+runners, so a cloud run cannot read the page itself. SerpApi is an independent
+company that reads Google and sells the results; it is not licensed by Google.
+
+It is off unless ``SERPAPI_KEY`` is set. The free plan allows 250 searches a
+month, so by default it is asked only for the T+15 headline, at most once per
+pair per UTC day, and small routes share a search. That is 8 searches a day,
+248 in a 31-day month.
 """
 
 import datetime
@@ -15,6 +18,10 @@ import requests
 from packages.shared.config import settings
 
 _ENDPOINT = "https://serpapi.com/search"
+
+# Routes answered by one search with several arrival airports. Only the first of
+# them costs a search: SerpApi repeats an identical one within the hour for free.
+_SHARED_ARRIVALS = {"DEL": ("MAA", "IXS", "DHM")}
 
 
 class GoogleFlightsApiError(Exception):
@@ -35,6 +42,7 @@ def _parse_itinerary(itinerary: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     departure = str((legs[0].get("departure_airport") or {}).get("time", ""))
     return {
+        "destination_airport": (legs[-1].get("arrival_airport") or {}).get("id"),
         "carrier_code": carrier_code.upper(),
         "carrier_name": legs[0].get("airline") or carrier_code,
         "flight_number": f"{carrier_code.upper()}-{number}",
@@ -48,17 +56,20 @@ def search(
     origin: str, destination: str, travel_date: datetime.date, advance_days: int
 ) -> List[Dict[str, Any]]:
     """Cheapest one-way economy fare per flight number, in INR."""
+    shared = _SHARED_ARRIVALS.get(origin, ())
+    arrivals = shared if destination in shared else (destination,)
     try:
         response = requests.get(
             _ENDPOINT,
             params={
                 "engine": "google_flights",
                 "departure_id": origin,
-                "arrival_id": destination,
+                "arrival_id": ",".join(arrivals),
                 "outbound_date": travel_date.isoformat(),
                 "type": "2",
                 "currency": "INR",
                 "gl": "in",
+                "show_hidden": "true",
                 "api_key": settings.SERPAPI_KEY,
             },
             timeout=60,
@@ -67,13 +78,15 @@ def search(
     except (requests.RequestException, ValueError) as e:
         # str(e) can include the request URL, and with it the key.
         raise GoogleFlightsApiError(f"SerpApi request failed ({type(e).__name__})") from None
-    if response.status_code != 200:
-        raise GoogleFlightsApiError(f"SerpApi returned HTTP {response.status_code}")
+    failed = (body.get("search_metadata") or {}).get("status") == "Error"
+    if response.status_code != 200 or failed:
+        reason = str(body.get("error", "")).replace(settings.SERPAPI_KEY or "\0", "***")[:120]
+        raise GoogleFlightsApiError(f"SerpApi returned HTTP {response.status_code}: {reason}")
 
     cheapest: Dict[str, Dict[str, Any]] = {}
     for itinerary in (body.get("best_flights") or []) + (body.get("other_flights") or []):
         flight = _parse_itinerary(itinerary)
-        if flight is None:
+        if flight is None or flight["destination_airport"] != destination:
             continue
         kept = cheapest.get(flight["flight_number"])
         if kept is None or flight["total_fare"] < kept["total_fare"]:
@@ -82,7 +95,6 @@ def search(
         {
             "source": "RPC_VALIDATOR_FALLBACK",
             "origin_airport": origin,
-            "destination_airport": destination,
             "travel_date": travel_date.isoformat(),
             "advance_purchase_days": advance_days,
             "cabin_class": "ECONOMY",

@@ -23,19 +23,24 @@ The real, production-facing stack runs independently of this machine:
 
 ## How collection works
 
-Two collectors write to the shared Postgres database. They share one job table,
-so each only collects what the other has not.
+Any number of collectors can write to the shared Postgres database. They share
+one job table, so each only collects what the others have not.
 
-| Collector | Role | Real sources it can reach |
+| Collector | Needs | What it collects |
 |---|---|---|
-| A home PC (`APIx Local Collection` scheduled task, hourly) | Main | Google Flights, Ixigo, sometimes Akasa |
-| GitHub Actions (`_collect_core.yml`) | Backup | Google Flights through SerpApi, if `SERPAPI_KEY` is set |
+| GitHub Actions (`_collect_core.yml`), four times a day | `SERPAPI_KEY` secret | Google Flights fares for T+15 (the published headline), once a day |
+| A PC (`APIx Local Collection` task), hourly while it is on | `.env` with `DATABASE_URL` | All 50 pairs, from Google Flights, Ixigo and sometimes Akasa |
 
-GitHub cannot be the main one: since 2026-12-17 Google does not serve search
+Either one is enough for a daily headline index. The PC does not have to stay
+on: one hour a day covers all 50 pairs, and on days it is off GitHub still
+collects the headline. **Without either one there are no real fares**, runs fail
+and the index gets no new values.
+
+GitHub needs an API because, since 2026-12-17, Google does not serve search
 results to its servers (they get the Flights home page or a bot check), and
 Akasa and Ixigo do not answer them either. SpiceJet and EaseMyTrip refuse
-automated browsers from any address. Akasa answers a home PC only some of
-the time; Google lists its flights too. Yatra, MakeMyTrip and Cleartrip have no live collector.
+automated browsers from any address. Yatra, MakeMyTrip and Cleartrip have no
+live collector.
 
 **Rules the collector follows**
 
@@ -47,24 +52,33 @@ the time; Google lists its flights too. Yatra, MakeMyTrip and Cleartrip have no 
 - Google Flights requests are 5 to 9 seconds apart. After three refusals in a
   row it is left alone for the rest of the run.
 - A run fails (red on GitHub, exit code 1 in the local log) when fewer than half
-  of the pairs have a real fare from the last 24 hours, or when `DATABASE_URL`
-  is set but unreachable.
+  of the routes have a real T+15 fare from the last 24 hours, or when
+  `DATABASE_URL` is set but unreachable.
 
-### Set up the main collector on a PC
+### Set up cloud collection (no PC needed)
+
+1. Create an account at [SerpApi](https://serpapi.com/users/sign_up) and copy its API key.
+2. Add it as the repository secret `SERPAPI_KEY`
+   (Settings, Secrets and variables, Actions, New repository secret).
+
+It uses 8 searches a day, 248 in a 31-day month; the free plan allows 250. For
+more days-ahead values, move to a bigger plan and list them in
+`SERPAPI_HORIZONS` in `_collect_core.yml`. Each value costs another 248 a month,
+so the 1,000-search plan covers four of the five.
+
+SerpApi is an independent company that reads Google's results; it is not licensed
+by Google. Google sued it and withdrew the case in December 2026, and could sue
+again. If it stops working, runs fail and say so.
+
+### Set up a PC collector (optional, fills in all 50 pairs)
 
 1. Create `.env` in the project folder containing `DATABASE_URL=<Neon connection string>`.
 2. Run `powershell -ExecutionPolicy Bypass -File scripts\setup_local_collection.ps1`
 
-It installs a separate environment, tests the sources and schedules hourly runs.
-The PC has to be on and signed in; a missed hour is picked up by the next run.
-Logs are in `logs\local_collection_<date>.log`. To stop it:
+It installs a separate environment, tests the sources and schedules hourly runs
+for whenever the PC is on and signed in. Logs are in
+`logs\local_collection_<date>.log`. To stop it:
 `Unregister-ScheduledTask -TaskName 'APIx Local Collection'`
-
-### Turn on the cloud backup (optional)
-
-Add a [SerpApi](https://serpapi.com/pricing) key as the repository secret
-`SERPAPI_KEY`. By default it is only used for T+15, and only for pairs with no
-real fare in 24 hours. That is at most about 10 searches a day.
 
 ### When something looks wrong
 

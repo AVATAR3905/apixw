@@ -96,7 +96,7 @@ def parse_google_flights(html: str) -> List[Dict[str, Any]]:
             rows.extend(block[0])
 
     # Connecting itineraries can share a first leg, and therefore a flight number.
-    # Keep the cheapest, which is the fare the index is built from.
+    # Keep the cheapest: the index is built from the lowest fare of each airline.
     cheapest: Dict[str, Dict[str, Any]] = {}
     for flight in map(_parse_row, rows):
         if flight is None:

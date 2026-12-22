@@ -51,17 +51,17 @@ class CollectionScheduler:
         )
 
     @staticmethod
-    def pairs_with_recent_real_fares(db: Session, hours: int = 24) -> int:
-        """Route/horizon pairs with an observed fare in the last ``hours``, from any collector."""
-        return (
-            db.query(FareObservation.route_id, FareObservation.advance_purchase_days)
+    def pairs_with_recent_real_fares(db: Session, hours: int = 24) -> Counter:
+        """Routes with an observed fare in the last ``hours``, counted per days-ahead value."""
+        pairs = (
+            db.query(FareObservation.advance_purchase_days, FareObservation.route_id)
             .filter(
                 FareObservation.search_timestamp >= utcnow() - datetime.timedelta(hours=hours),
                 FareObservation.is_synthetic.is_(False),
             )
             .distinct()
-            .count()
         )
+        return Counter(horizon for horizon, _ in pairs)
 
     def trigger_collection_cycle(
         self,
@@ -330,6 +330,7 @@ class CollectionScheduler:
         except Exception as e:
             print(f"[!] Warning: Automated post-collection volatility calculation error: {e}")
 
+        covered = self.pairs_with_recent_real_fares(db)
         return {
             "search_date": search_date.isoformat(),
             "jobs_total": jobs_created,
@@ -339,7 +340,9 @@ class CollectionScheduler:
             "total_quotes_ingested": total_quotes,
             "real_quotes_ingested": sum(real_quotes_by_source.values()),
             "real_quotes_by_source": dict(real_quotes_by_source),
-            "pairs_with_real_fares_24h": self.pairs_with_recent_real_fares(db),
+            "headline_routes_with_real_fares_24h": covered[self.HEADLINE_HORIZON],
+            "headline_routes_expected": len(routes),
+            "pairs_with_real_fares_24h": sum(covered.values()),
             "pairs_expected": len(routes) * len(self.HORIZONS),
             "indices_computed": len(computed_indices),
             "carrier_indices_computed": len(carrier_indices),

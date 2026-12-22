@@ -70,9 +70,9 @@ def test_open_breaker_allows_a_retry_after_the_recovery_timeout():
     assert breaker.state == "HALF_OPEN"
 
 
-@pytest.mark.parametrize(("covered", "failed"), [(50, False), (25, False), (24, True), (0, True)])
+@pytest.mark.parametrize(("covered", "failed"), [(10, False), (5, False), (4, True), (0, True)])
 def test_run_is_reported_failed_when_real_fares_are_stale(covered, failed):
-    summary = {"pairs_with_real_fares_24h": covered, "pairs_expected": 50}
+    summary = {"headline_routes_with_real_fares_24h": covered, "headline_routes_expected": 10}
     assert (real_data_problem(summary) is not None) is failed
 
 

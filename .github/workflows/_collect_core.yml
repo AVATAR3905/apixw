@@ -20,12 +20,11 @@ name: Collect Core (reusable)
 # (airfare_observatory.db) is no longer updated or committed by this
 # workflow; it stays purely a local-dev fallback (see database/session.py).
 #
-# GitHub's runners are the BACKUP collector. Google Flights does not serve search
-# results to their datacenter addresses (since 2026-12-17: its home page or a
-# bot check instead), and Akasa refuses them. Google Flights works from a home
-# connection, so the main collector is scripts/run_local_collection.ps1 on a PC.
-# Both share one job table and each collects only what is still missing. A run
-# here can fill gaps on its own when the SERPAPI_KEY secret is set.
+# Google Flights does not serve search results to GitHub's servers (since
+# 2026-12-17: its home page or a bot check instead), so these runs need the
+# SERPAPI_KEY secret to collect real fares. An optional PC collector
+# (scripts/run_local_collection.ps1) shares the same job table; each collects
+# only what is still missing. See RESTART.md.
 
 on:
   workflow_call: {}
