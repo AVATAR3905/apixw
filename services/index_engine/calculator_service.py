@@ -7,6 +7,7 @@ Implements industry-standard methodologies:
 - IMF/ABS: Jevons geometric mean for elementary indices, chain linking
 """
 import datetime
+import logging
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -20,6 +21,8 @@ from packages.statistics.estimators import RepresentativePriceEstimator
 from packages.statistics.index_engine import AirfareIndexEngine
 from packages.statistics.variance import IndexVarianceError, IndexVarianceEstimator
 from packages.statistics.weights import DGCAWeightEngine
+
+logger = logging.getLogger(__name__)
 
 
 class DailyIndexCalculatorService:
@@ -291,10 +294,12 @@ class DailyIndexCalculatorService:
         observation_date: datetime.date,
         lead_time: int,
         route_id: Optional[int] = None,
+        series_type: str = "HEADLINE",
     ) -> Optional[float]:
         """Compute 28-day moving average (Skytra methodology)."""
         start_date = observation_date - datetime.timedelta(days=cls.MOVING_AVG_WINDOW - 1)
         query = db.query(IndexValue).filter(
+            IndexValue.series_type == series_type,
             IndexValue.index_series == series_name,
             IndexValue.index_type == index_type,
             IndexValue.lead_time_days == lead_time,
@@ -321,6 +326,7 @@ class DailyIndexCalculatorService:
         lead_time: int,
         current_index: float,
         route_id: Optional[int] = None,
+        series_type: str = "HEADLINE",
     ) -> float:
         """
         Compute index divisor for continuity (Skytra methodology).
@@ -329,6 +335,7 @@ class DailyIndexCalculatorService:
         # Get previous divisor
         prev_date = observation_date - datetime.timedelta(days=1)
         query = db.query(IndexValue).filter(
+            IndexValue.series_type == series_type,
             IndexValue.index_series == series_name,
             IndexValue.index_type == index_type,
             IndexValue.lead_time_days == lead_time,
@@ -527,8 +534,17 @@ class DailyIndexCalculatorService:
                     bootstrap_replications=variance.get("n_bootstrap") if variance else None,
                     variance_method=variance.get("method") if variance else None,
                 )
-                db.add(nat_record)
-                created_index_records.append(nat_record)
+                # A national value needs most of the basket: with one or two routes
+                # it would jump with whichever route happened to be collected. The
+                # last published value stays the latest until coverage is back.
+                if nat_result["is_low_coverage"]:
+                    logger.warning(
+                        "Not publishing %s %s for %s: only %.0f%% of routes have fares",
+                        series_name, index_type, observation_date, nat_result["coverage_rate"],
+                    )
+                else:
+                    db.add(nat_record)
+                    created_index_records.append(nat_record)
 
                 # 10. If headline horizon, also persist route-level indices
                 if is_headline:
@@ -767,14 +783,15 @@ class DailyIndexCalculatorService:
 
             deltas = cls._calculate_deltas(
                 db, nat["index_value"], series_name, "HEADLINE_T15",
-                cls.HEADLINE_HORIZON, observation_date, route_id=None,
+                cls.HEADLINE_HORIZON, observation_date, route_id=None, series_type="CORE",
             )
             quality = cls._calculate_index_quality(
                 core_current, core_base, nat, {}, series_name,
                 "HEADLINE_T15", observation_date, db,
             )
             moving_avg = cls._compute_28day_moving_average(
-                db, series_name, "HEADLINE_T15", observation_date, cls.HEADLINE_HORIZON
+                db, series_name, "HEADLINE_T15", observation_date, cls.HEADLINE_HORIZON,
+                series_type="CORE",
             )
             spot_start = observation_date - datetime.timedelta(days=cls.SPOT_WINDOW_DAYS)
             spot_end = observation_date - datetime.timedelta(days=3)
@@ -812,7 +829,7 @@ class DailyIndexCalculatorService:
                 outlier_count=quality["outlier_count"],
                 index_divisor=cls._compute_index_divisor(
                     db, series_name, "HEADLINE_T15", observation_date,
-                    cls.HEADLINE_HORIZON, nat["index_value"],
+                    cls.HEADLINE_HORIZON, nat["index_value"], series_type="CORE",
                 ),
                 moving_avg_28d=moving_avg,
                 spot_window_start=spot_start,
@@ -823,8 +840,9 @@ class DailyIndexCalculatorService:
                 bootstrap_replications=core_variance.get("n_bootstrap") if core_variance else None,
                 variance_method=core_variance.get("method") if core_variance else None,
             )
-            db.add(rec)
-            created.append(rec)
+            if not nat["is_low_coverage"]:
+                db.add(rec)
+                created.append(rec)
 
         return created
 
@@ -838,6 +856,7 @@ class DailyIndexCalculatorService:
         lead_time: int,
         observation_date: datetime.date,
         route_id: Optional[int] = None,
+        series_type: str = "HEADLINE",
     ) -> Dict[str, Optional[float]]:
         """Calculates 1D, 7D, and 30D percentage deltas relative to historical index values."""
         deltas: Dict[str, Optional[float]] = {"1d": None, "7d": None, "30d": None}
@@ -845,6 +864,7 @@ class DailyIndexCalculatorService:
         for delta_key, days_back in [("1d", 1), ("7d", 7), ("30d", 30)]:
             prior_date = observation_date - datetime.timedelta(days=days_back)
             query = db.query(IndexValue).filter(
+                IndexValue.series_type == series_type,
                 IndexValue.index_series == series_name,
                 IndexValue.index_type == index_type,
                 IndexValue.lead_time_days == lead_time,

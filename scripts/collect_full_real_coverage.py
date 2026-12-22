@@ -21,6 +21,8 @@ logging.basicConfig(
 from database.session import SessionLocal, engine  # noqa: E402
 from packages.shared.config import settings  # noqa: E402
 from packages.shared.time_utils import utcnow  # noqa: E402
+from packages.statistics.index_engine import AirfareIndexEngine  # noqa: E402
+from services.reference.mospi_cpi import refresh_airfare_cpi  # noqa: E402
 from services.scheduler.collection_scheduler import CollectionScheduler  # noqa: E402
 
 
@@ -34,8 +36,11 @@ def real_data_problem(summary: dict) -> str | None:
     """
     covered = summary["headline_routes_with_real_fares_24h"]
     expected = summary["headline_routes_expected"]
-    if covered < expected / 2:
-        return f"only {covered} of {expected} routes have a real T+15 fare from the last 24h"
+    if covered * 100 < expected * AirfareIndexEngine.MINIMUM_ACCEPTABLE_COVERAGE:
+        return (
+            f"only {covered} of {expected} routes have a real T+15 fare from the last 24h; "
+            "too few to publish the index"
+        )
     return None
 
 
@@ -68,6 +73,7 @@ def main() -> int:
     try:
         scheduler = CollectionScheduler()
         summary = scheduler.trigger_collection_cycle(db, search_date=search_date)
+        summary["official_airfare_cpi"] = refresh_airfare_cpi(db)
         print("\n" + "=" * 80)
         print(" FULL-BASKET COLLECTION COMPLETE")
         print("=" * 80)
