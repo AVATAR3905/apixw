@@ -14,7 +14,15 @@ from sqlalchemy.orm import Session
 from database.session import get_db
 from packages.statistics.canonical_pricer import CanonicalPricer
 from packages.statistics.flight_matcher import FlightEntityMatcher
+from services.collectors.health_service import CollectorHealthService
 from services.collectors.ota.multi_source_orchestrator import MultiSourceFlightOrchestrator
+
+# Listed for their fees; see _generate_calibrated_quotes in their scraper modules.
+SITES_WITHOUT_COLLECTOR = {"MakeMyTrip India", "Yatra Online", "Cleartrip"}
+NO_QUOTES_NOTE = (
+    "No booking site could be read from this server just now. Stored fares from the "
+    "scheduled collections are at /api/v1/quotes/live."
+)
 
 router = APIRouter(prefix="/api/v1/ota", tags=["Multi-OTA & Carrier Pricing"])
 orchestrator = MultiSourceFlightOrchestrator()
@@ -47,7 +55,8 @@ def get_common_flights(
         "route_code": route_code.upper(),
         "horizon_days": horizon,
         "travel_date": collection["travel_date"],
-        "total_quotes_scraped": collection["total_quotes_collected"],
+        "total_quotes_scraped": len(collection["all_quotes"]),
+        "note": None if collection["all_quotes"] else NO_QUOTES_NOTE,
         "carrier_quotes_count": collection["carrier_quotes_count"],
         "common_flights_count": len(priced_flights),
         "common_flights": priced_flights,
@@ -82,10 +91,12 @@ def get_dispersion_ranking(
 
 
 @router.get("/sources-status")
-def get_sources_status() -> Dict[str, Any]:
+def get_sources_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
     """
-    Returns real-time status, health, and standard convenience fee for all
-    10 ingestion sources (4 flight carriers + 6 OTAs).
+    Airlines and booking sites with their convenience fee and whether fares were
+    really read from them in the last 24 hours.
+
+    `NO_COLLECTOR` means that nothing in this project can read the site.
     """
     sources = [
         {
@@ -93,8 +104,6 @@ def get_sources_status() -> Dict[str, Any]:
             "name": "Carrier Direct (IndiGo / Air India / SpiceJet / Akasa)",
             "domain": "airline.direct",
             "type": "CARRIER_DIRECT",
-            "status": "HEALTHY",
-            "circuit_breaker": "CLOSED",
             "standard_convenience_fee": 0.0,
             "pricing_role": "Authoritative Base Tariff Benchmark",
         },
@@ -103,8 +112,6 @@ def get_sources_status() -> Dict[str, Any]:
             "name": "MakeMyTrip India",
             "domain": "makemytrip.com",
             "type": "OTA",
-            "status": "HEALTHY",
-            "circuit_breaker": "CLOSED",
             "standard_convenience_fee": 420.0,
             "pricing_role": "High Volume OTA Benchmark (>50% Share)",
         },
@@ -113,8 +120,6 @@ def get_sources_status() -> Dict[str, Any]:
             "name": "Ixigo Flights",
             "domain": "ixigo.com",
             "type": "OTA",
-            "status": "HEALTHY",
-            "circuit_breaker": "CLOSED",
             "standard_convenience_fee": 360.0,
             "pricing_role": "Tier-2/Tier-3 Multimodal Specialist",
         },
@@ -123,8 +128,6 @@ def get_sources_status() -> Dict[str, Any]:
             "name": "EaseMyTrip",
             "domain": "easemytrip.com",
             "type": "OTA",
-            "status": "HEALTHY",
-            "circuit_breaker": "CLOSED",
             "standard_convenience_fee": 0.0,
             "pricing_role": "Zero Convenience Fee Consumer Baseline",
         },
@@ -133,8 +136,6 @@ def get_sources_status() -> Dict[str, Any]:
             "name": "Yatra Online",
             "domain": "yatra.com",
             "type": "OTA",
-            "status": "HEALTHY",
-            "circuit_breaker": "CLOSED",
             "standard_convenience_fee": 399.0,
             "pricing_role": "Corporate & Consumer Booking Portal",
         },
@@ -143,8 +144,6 @@ def get_sources_status() -> Dict[str, Any]:
             "name": "Cleartrip",
             "domain": "cleartrip.com",
             "type": "OTA",
-            "status": "HEALTHY",
-            "circuit_breaker": "CLOSED",
             "standard_convenience_fee": 349.0,
             "pricing_role": "Transparent Unbundled Aggregator",
         },
@@ -153,15 +152,22 @@ def get_sources_status() -> Dict[str, Any]:
             "name": "Skyscanner India",
             "domain": "skyscanner.co.in",
             "type": "METASEARCH",
-            "status": "HEALTHY",
-            "circuit_breaker": "CLOSED",
             "standard_convenience_fee": 0.0,
             "pricing_role": "Multi-Channel Metasearch Discovery",
         },
     ]
 
+    recent = CollectorHealthService.recent_real_fares(db)
+    for source in sources:
+        fares = recent.get(source["id"], {"count": 0})["count"]
+        source["real_fares_24h"] = fares
+        if source["name"] in SITES_WITHOUT_COLLECTOR:
+            source["status"] = "NO_COLLECTOR"
+        else:
+            source["status"] = "HEALTHY" if fares else "NO_RECENT_DATA"
+
     return {
-        "active_sources_count": len(sources),
+        "active_sources_count": sum(s["status"] == "HEALTHY" for s in sources),
         "carrier_direct_count": 4,
         "ota_count": 6,
         "sources": sources,

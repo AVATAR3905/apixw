@@ -13,10 +13,12 @@ This document is a curated map of that schema, grouped the same way the interact
 
 ## Conventions
 
-- **Read-only by design.** Every `GET` endpoint below is safe to call without authentication (PRD §55: public statistical endpoints are read-only). The handful of `POST` endpoints trigger real collection/computation work and are intended for operators, not public consumers.
+- **Read-only by design.** Every `GET` endpoint below is safe to call without authentication (PRD §55: public statistical endpoints are read-only). The `POST` endpoints that change stored data are for operators: with a database on another machine, as on the public site, they answer `403` without an `X-API-Key` listed in `API_KEYS`.
 - **Methodology transparency.** Index-producing endpoints (`/index`, `/index/timeseries`, `/index/monthly`, `/index/dual-series`) include `methodology_version`, `weight_version`, `coverage_rate`, and `is_low_coverage` in their response — never a bare number with no provenance (PRD §41, §78).
 - **JSON everywhere** except the `/export/*.csv` endpoints, which return `text/csv` for spreadsheet/researcher consumption.
 - **Errors** use standard HTTP status codes with a structured `detail` body; a source or computation being unavailable returns a real error rather than a fabricated `200` with placeholder data (PRD §54, "Do not silently retry forever" / "must never silently produce apparently valid data").
+- **`503`** with `Retry-After` means the database did not answer; nothing is wrong with the request.
+- **Forecasts** answer `400` when the latest index value is over 7 days old, or when there are fewer than ten values since the last gap of over 7 days.
 
 ---
 

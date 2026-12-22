@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from packages.shared.config import settings
 from services.collectors.carrier_direct_scraper import CarrierDirectScraper
 
 # Importing these registers every built-in OTA scraper (see
@@ -30,8 +31,14 @@ from services.collectors.ota import (  # noqa: F401
 from services.collectors.ota.amadeus_scraper import AmadeusScraper
 from services.collectors.ota.registry import get_approved_ota_scrapers
 from services.collectors.ota.sabre_scraper import SabreScraper
+from services.collectors.real_fare_normalizer import is_modelled_quote
 
 logger = logging.getLogger(__name__)
+
+
+def observed_only(quotes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The quotes that were read from a site, without the generated ones."""
+    return [q for q in quotes if not is_modelled_quote(q)]
 
 
 class MultiSourceFlightOrchestrator:
@@ -140,6 +147,18 @@ class MultiSourceFlightOrchestrator:
             except Exception as e:
                 logger.error(f"Partner API scrape failed for {partner.source_name}: {e}")
                 partner_quotes_by_source[partner.source_name] = []
+
+        # A site that cannot be read falls back to formula prices. Those are for
+        # demos (SCRAPE_MODE calibrated or hybrid); in live mode they would pass
+        # for what the site charges.
+        if settings.SCRAPE_MODE == "live":
+            carrier_quotes = observed_only(carrier_quotes)
+            partner_quotes = observed_only(partner_quotes)
+            all_quotes = observed_only(all_quotes)
+            ota_quotes_by_source = {k: observed_only(v) for k, v in ota_quotes_by_source.items()}
+            partner_quotes_by_source = {
+                k: observed_only(v) for k, v in partner_quotes_by_source.items()
+            }
 
         return {
             "route_code": route_code,
