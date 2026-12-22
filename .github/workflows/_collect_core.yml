@@ -54,6 +54,15 @@ jobs:
         env:
           SCRAPE_MODE: live
 
+      - name: Keep the page Google returned, if it could not be read
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unreadable-google-page
+          path: data/raw/live/rpc/unreadable_google_page.html
+          if-no-files-found: ignore
+          retention-days: 7
+
   collect:
     if: ${{ !inputs.probe }}
     runs-on: ubuntu-latest
@@ -80,3 +89,12 @@ jobs:
         env:
           SCRAPE_MODE: live
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - name: Keep the page Google returned, if it could not be read
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unreadable-google-page
+          path: data/raw/live/rpc/unreadable_google_page.html
+          if-no-files-found: ignore
+          retention-days: 7

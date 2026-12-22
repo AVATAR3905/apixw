@@ -22,10 +22,15 @@ from services.collectors.circuit_breaker import (
     CollectorException,
 )
 from services.collectors.drift_detector import FareSchemaDriftDetector, record_drift
-from services.collectors.google_flights_parser import parse_google_flights
+from services.collectors.google_flights_parser import (
+    GoogleFlightsPageError,
+    parse_google_flights,
+)
 from services.collectors.response_cache import get_fare_cache
 
 logger = logging.getLogger(__name__)
+
+UNREADABLE_PAGE_NAME = "unreadable_google_page.html"
 
 
 class RealFlightRPCConnector:
@@ -92,7 +97,16 @@ class RealFlightRPCConnector:
                 passengers=Passengers(adults=1),
                 currency="INR",
             )
-            return parse_google_flights(fetch_flights_html(query))
+            html = fetch_flights_html(query)
+            try:
+                return parse_google_flights(html)
+            except GoogleFlightsPageError:
+                # Keep the latest unreadable page: when Google changes its layout,
+                # this is what the parser has to be updated against.
+                path = os.path.join(self.raw_dir, UNREADABLE_PAGE_NAME)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(html)
+                raise
 
         cache_key = f"rpc:{origin_airport.upper()}:{destination_airport.upper()}:{travel_date_str}"
         cache = get_fare_cache()
