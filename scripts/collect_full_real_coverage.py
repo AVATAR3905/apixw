@@ -18,22 +18,48 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 
-from database.session import SessionLocal  # noqa: E402
+from database.session import SessionLocal, engine  # noqa: E402
+from packages.shared.config import settings  # noqa: E402
+from packages.shared.time_utils import utcnow  # noqa: E402
 from services.scheduler.collection_scheduler import CollectionScheduler  # noqa: E402
 
 
-def main():
+def real_data_problem(summary: dict) -> str | None:
+    """Why this run should be reported as failed, or None if the data is healthy.
+
+    Judged on what the database holds for the last 24 hours, not on this run
+    alone, so one collector may miss a slot as long as another one covers it.
+    Only the T+15 headline counts: it is what gets published, and the other
+    days-ahead values may be collected less often to stay within an API quota.
+    """
+    covered = summary["headline_routes_with_real_fares_24h"]
+    expected = summary["headline_routes_expected"]
+    if covered < expected / 2:
+        return f"only {covered} of {expected} routes have a real T+15 fare from the last 24h"
+    return None
+
+
+def storage_problem(configured: set, backend: str) -> bool:
+    """True when a database was configured but the session fell back to local SQLite."""
+    return "DATABASE_URL" in configured and backend == "sqlite"
+
+
+def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--date",
         type=lambda s: datetime.date.fromisoformat(s),
         default=None,
-        help="Search date (YYYY-MM-DD) to collect for. Defaults to today. "
+        help="Search date (YYYY-MM-DD) to collect for. Defaults to today in UTC. "
              "Pinning this lets a retry loop keep targeting the same basket "
              "across a midnight rollover instead of silently starting a new one.",
     )
     args = parser.parse_args()
-    search_date = args.date or datetime.date.today()
+    if storage_problem(settings.model_fields_set, engine.url.get_backend_name()):
+        print("::error title=Database unreachable::DATABASE_URL is set but could not be "
+              "reached; stopping instead of collecting into a local SQLite file")
+        return 1
+    search_date = args.date or utcnow().date()
     print(f"\n[*] Starting full-basket real-data collection for {search_date} "
           f"(10 routes x 5 horizons = 50 corridor-jobs, each hitting SpiceJet, "
           f"Akasa, Google Flights RPC, Ixigo, EaseMyTrip)...\n")
@@ -48,9 +74,15 @@ def main():
         for k, v in summary.items():
             print(f"  {k}: {v}")
         print("=" * 80 + "\n")
+        problem = real_data_problem(summary)
+        if problem:
+            # Collected data is already saved; this only marks the run as failed.
+            print(f"::error title=Real fare collection degraded::{problem}")
+            return 1
+        return 0
     finally:
         db.close()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

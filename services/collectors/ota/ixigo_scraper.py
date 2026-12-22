@@ -21,6 +21,7 @@ from services.collectors.ota.base_ota_scraper import BaseOTAScraper
 from services.collectors.ota.card_extraction import (
     extract_cards_from_dom,
     extract_cards_from_screenshot,
+    identify_flight,
 )
 from services.collectors.ota.registry import register_ota_scraper
 
@@ -34,11 +35,6 @@ logger = logging.getLogger(__name__)
 _IXIGO_CITY_NAMES = {
     "DEL": "New Delhi", "BOM": "Mumbai", "BLR": "Bengaluru", "CCU": "Kolkata",
     "HYD": "Hyderabad", "MAA": "Chennai", "IXS": "Silchar", "DHM": "Dharamsala",
-}
-
-_CARRIER_CODES = {
-    "spicejet": "SG", "indigo": "6E", "air india": "AI", "akasa": "QP",
-    "air-india express": "IX", "air india express": "IX", "vistara": "UK",
 }
 
 
@@ -209,16 +205,17 @@ class IxigoScraper(BaseOTAScraper):
             price = card.get("price")
             if price is None or not (1500.0 <= price <= 60000.0):
                 continue
-            carrier_code = card.get("airline") or _CARRIER_CODES.get(
-                (card.get("airline_name") or "").lower(), "6E"
-            )
+            flight = identify_flight(card)
+            if flight is None:
+                continue
+            carrier_code, flight_number = flight
             quotes.append(
                 {
                     "source_id": self.source_id,
                     "source_name": self.source_name,
                     "source_domain": self.domain,
                     "carrier_code": carrier_code,
-                    "flight_number": card.get("flight_number") or f"{carrier_code}-101",
+                    "flight_number": flight_number,
                     "origin_airport": origin_airport,
                     "destination_airport": destination_airport,
                     "travel_date": travel_date.isoformat(),

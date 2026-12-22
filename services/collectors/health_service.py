@@ -3,9 +3,14 @@
 import datetime
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from packages.schemas.models import Source
+from packages.schemas.models import FareObservation, Source
+from packages.shared.time_utils import utcnow
+
+# Feeds that are meant to deliver fares. The government datasets are not.
+_NON_FARE_SOURCE_TYPES = ("GOVERNMENT_DATA", "SYNTHETIC_FEED")
 
 
 class CollectorHealthService:
@@ -78,8 +83,35 @@ class CollectorHealthService:
                 source.health_status = "HEALTHY"
             db.commit()
 
+    @staticmethod
+    def recent_real_fares(db: Session, hours: int = 24) -> Dict[int, Dict[str, Any]]:
+        """Observed fares stored per source in the last ``hours``, with the latest time.
+
+        Read from the database because the counters above live only inside the
+        collecting process; the deployed API never sees them.
+        """
+        rows = (
+            db.query(
+                FareObservation.source_id,
+                func.count(FareObservation.id),
+                func.max(FareObservation.search_timestamp),
+            )
+            .filter(
+                FareObservation.search_timestamp >= utcnow() - datetime.timedelta(hours=hours),
+                FareObservation.is_synthetic.is_(False),
+            )
+            .group_by(FareObservation.source_id)
+            .all()
+        )
+        return {sid: {"count": count, "latest": latest} for sid, count, latest in rows}
+
     @classmethod
-    def get_source_health(cls, db: Session, source_id: int) -> Dict[str, Any]:
+    def get_source_health(
+        cls,
+        db: Session,
+        source_id: int,
+        recent: Optional[Dict[int, Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
         """Returns comprehensive operational metrics for a specific source."""
         source = db.query(Source).filter(Source.id == source_id).first()
         if not source:
@@ -99,13 +131,27 @@ class CollectorHealthService:
             round(sum(m["latencies_ms"]) / len(m["latencies_ms"]), 1) if m["latencies_ms"] else 0.0
         )
 
+        if recent is None:
+            recent = cls.recent_real_fares(db)
+        observed = recent.get(source_id, {"count": 0, "latest": None})
+        health_status = source.health_status
+        if (
+            source.enabled
+            and source.type not in _NON_FARE_SOURCE_TYPES
+            and not observed["count"]
+            and not total_jobs
+        ):
+            health_status = "NO_RECENT_DATA"
+
         return {
             "source_id": source.id,
             "source_name": source.name,
             "source_type": source.type,
             "access_method": source.access_method,
             "permission_status": source.permission_status,
-            "health_status": source.health_status,
+            "health_status": health_status,
+            "real_fares_24h": observed["count"],
+            "last_real_fare_at": observed["latest"].isoformat() if observed["latest"] else None,
             "enabled": source.enabled,
             "success_rate_pct": success_rate,
             "valid_fare_rate_pct": valid_fare_rate,
@@ -126,4 +172,5 @@ class CollectorHealthService:
     def get_all_sources_health(cls, db: Session) -> List[Dict[str, Any]]:
         """Returns health summaries for all registered sources."""
         sources = db.query(Source).all()
-        return [cls.get_source_health(db, s.id) for s in sources]
+        recent = cls.recent_real_fares(db)
+        return [cls.get_source_health(db, s.id, recent) for s in sources]

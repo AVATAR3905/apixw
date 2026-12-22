@@ -440,42 +440,26 @@ class CarrierDirectScraper:
 
     @staticmethod
     async def _click_akasa_calendar_date(page, target_date: datetime.date) -> bool:
-        """Clicks the target date in Akasa's 2-month side-by-side calendar,
-        paging forward with the "next" control when the target month isn't
-        yet visible. Best-effort: verified live for a same/next-month target
-        (covers T+1..T+15); far-out horizons (T+30/T+45) may need more than
-        the bounded page attempts below and will safely no-op (caller falls
-        back to the calibrated baseline) if the month never becomes visible.
+        """Clicks the target date in Akasa's calendar, paging forward if needed.
+
+        Days are matched by their accessible name ("Choose Wednesday, January
+        6th, 2027"), which does not depend on layout or on whether a price is
+        shown in the cell. Returns False if the date never becomes selectable.
         """
         import re
 
-        month_label = target_date.strftime("%B %Y")
-        for _ in range(6):
-            headers = await page.get_by_text(re.compile(r"^[A-Z][a-z]+ \d{4}$")).all()
-            texts = [await h.inner_text() for h in headers]
-            if month_label in texts:
-                header = headers[texts.index(month_label)]
-                hbox = await header.bounding_box()
-                day_cells = await page.locator("[aria-label='day-block']").all()
-                target_day = str(target_date.day)
-                for cell in day_cells:
-                    if (await cell.inner_text()).strip() != target_day:
-                        continue
-                    cbox = await cell.bounding_box()
-                    if cbox and hbox and abs(cbox["x"] - hbox["x"]) < 250 and cbox["y"] > hbox["y"]:
-                        await cell.click()
-                        return True
-                return False
-            advanced = False
-            for btn in await page.locator("button, [role=button]").all():
-                aria = (await btn.get_attribute("aria-label")) or ""
-                if "next" in aria.lower():
-                    await btn.click()
-                    advanced = True
-                    break
-            if not advanced:
-                return False
-            await page.wait_for_timeout(400)
+        name = re.compile(rf"{target_date:%B} {target_date.day}(st|nd|rd|th), {target_date.year}")
+        day = page.get_by_role("gridcell", name=name, disabled=False).first
+        next_month = page.get_by_role("button", name="Next Month").first
+        try:
+            for _ in range(6):
+                if await day.count():
+                    await day.click(timeout=5000)
+                    return True
+                await next_month.click(timeout=3000)
+                await page.wait_for_timeout(400)
+        except Exception as e:
+            logger.warning("Akasa calendar: could not pick %s: %s", target_date, str(e)[:120])
         return False
 
     def _parse_akasa_availability(

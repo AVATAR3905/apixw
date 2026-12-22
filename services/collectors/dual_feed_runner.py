@@ -8,16 +8,53 @@ import argparse
 import datetime
 import os
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 # Ensure project root in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 from database.session import SessionLocal
+from packages.schemas.models import CollectionJob, FareObservation, Route
+from packages.shared.time_utils import utcnow
 from packages.statistics.discrepancy_validator import CrossFeedDiscrepancyValidator
+from services.collectors import google_flights_api
 from services.collectors.carrier_direct_scraper import CarrierDirectScraper
-from services.collectors.real_fare_normalizer import RealFareNormalizer
+from services.collectors.circuit_breaker import CircuitBreaker
+from services.collectors.real_fare_normalizer import RealFareNormalizer, is_modelled_quote
 from services.collectors.real_flight_connector import RealFlightRPCConnector
+
+
+def answered_today(db, route_code: str, advance_days: int) -> bool:
+    """True when this pair needs no more searches this UTC day.
+
+    Either a collector stored an observed fare, or Google confirmed that none is
+    on sale. The index is daily, so counting by day rather than by the last 24
+    hours keeps a paid search from slipping one slot later each day.
+    """
+    today = utcnow().date()
+    has_fare = (
+        db.query(FareObservation.id)
+        .join(Route, FareObservation.route_id == Route.id)
+        .filter(
+            Route.route_code == route_code.upper(),
+            FareObservation.advance_purchase_days == advance_days,
+            FareObservation.search_timestamp >= datetime.datetime.combine(today, datetime.time()),
+            FareObservation.is_synthetic.is_(False),
+        )
+        .first()
+    )
+    return has_fare is not None or (
+        db.query(CollectionJob.id)
+        .join(Route, CollectionJob.route_id == Route.id)
+        .filter(
+            Route.route_code == route_code.upper(),
+            CollectionJob.advance_days == advance_days,
+            CollectionJob.search_date == today,
+            CollectionJob.status == "COMPLETED",
+        )
+        .first()
+        is not None
+    )
 
 
 def carrier_display_name(code: str) -> str:
@@ -35,6 +72,8 @@ def run_dual_feed_collection(
     route_code: str = "DEL-BOM",
     advance_days: int = 7,
     search_date: datetime.date = None,
+    carrier_breakers: Optional[Dict[str, CircuitBreaker]] = None,
+    rpc_connector: Optional[RealFlightRPCConnector] = None,
 ) -> Dict[str, Any]:
     """
     Executes dual-feed collection cycle:
@@ -44,11 +83,21 @@ def run_dual_feed_collection(
     4. Persists normalized real-world observations (is_synthetic=False).
 
     Feed behaviour follows ``SCRAPE_MODE``:
-    - live:       carrier direct + RPC both hit the network.
+    - live:       carrier direct + RPC both hit the network. Only observed fares
+                  are kept; a source that returns none contributes nothing.
     - calibrated: both feeds use determininistic baselines (fully offline).
     - hybrid:     carrier direct serves the calibrated baseline (fast, stable)
                   while RPC hits Google Flights live for real aggregator prices.
+
+    Pass the same ``carrier_breakers`` and ``rpc_connector`` for every job in a
+    cycle. They remember failures and request pacing, so a source that has stopped
+    answering is left alone instead of being asked again for every job.
+
+    The result's ``rpc_error`` is None when Google Flights answered (even with no
+    flights), otherwise the reason it could not be read.
     """
+    if carrier_breakers is None:
+        carrier_breakers = {}
     if search_date is None:
         search_date = datetime.date.today()
 
@@ -89,6 +138,18 @@ def run_dual_feed_collection(
         # just failing fast. Only the two verified-working carrier-direct
         # sources are queried.
         for c_code in ["SG", "QP"]:
+            breaker = carrier_breakers.setdefault(
+                c_code,
+                CircuitBreaker(
+                    source_id=5,
+                    source_name=carrier_display_name(c_code),
+                    failure_threshold=3,
+                    recovery_timeout_seconds=1800,
+                ),
+            )
+            if not breaker.allow_request():
+                print(f"      -> {carrier_display_name(c_code)} skipped: no fares in recent attempts.")
+                continue
             print(f"      -> Querying {carrier_display_name(c_code)} booking portal...")
             c_res = direct_scraper.scrape_carrier_corridor(
                 carrier_code=c_code,
@@ -98,6 +159,12 @@ def run_dual_feed_collection(
                 search_date=search_date,
                 db=db,
             )
+            if settings.SCRAPE_MODE == "live":
+                c_res = [q for q in c_res if not is_modelled_quote(q)]
+            if c_res:
+                breaker._record_success()
+            else:
+                breaker._record_failure()
             print(
                 f"      -> {carrier_display_name(c_code)} returned {len(c_res)} quote(s)."
             )
@@ -111,7 +178,8 @@ def run_dual_feed_collection(
         # STEP 2: Query RPC Feed as Validator & Fallback (Priority 2)
         # -------------------------------------------------------------
         print("\n[Feed 2: Validator & Fallback] Querying Google Flights Real-Time RPC Feed...")
-        rpc_connector = RealFlightRPCConnector()
+        rpc_connector = rpc_connector or RealFlightRPCConnector()
+        rpc_error = None
         try:
             rpc_quotes = rpc_connector.search_corridor_horizon(
                 origin_airport=origin,
@@ -129,6 +197,16 @@ def run_dual_feed_collection(
             # collected above.
             print(f"      -> RPC feed unavailable, continuing with carrier-direct only ({e})")
             rpc_quotes = []
+            rpc_error = str(e)
+            if google_flights_api.is_enabled_for(advance_days) and not answered_today(
+                db, route_code, advance_days
+            ):
+                try:
+                    rpc_quotes = google_flights_api.search(origin, dest, travel_date, advance_days)
+                    rpc_error = None
+                    print("      -> Using SerpApi for this pair.")
+                except google_flights_api.GoogleFlightsApiError as api_error:
+                    rpc_error = f"{rpc_error}; {api_error}"
         print(f"      -> Collected {len(rpc_quotes)} live aggregator quotes for cross-validation.")
 
         # -------------------------------------------------------------
@@ -201,6 +279,7 @@ def run_dual_feed_collection(
         )
         print("=" * 85 + "\n")
 
+        reconciliation["rpc_error"] = rpc_error
         return reconciliation
 
     finally:

@@ -21,29 +21,81 @@ The real, production-facing stack runs independently of this machine:
   Vercel secret and a GitHub Actions repo secret) — both the deployed API
   and the scheduled collector read/write the same live data.
 
-## Where data collection actually happens now
+## How collection works
 
-**Real-data collection runs on GitHub Actions, writing straight into the
-shared Postgres above** — not into a file that gets committed back to git.
-The actual job lives in `.github/workflows/_collect_core.yml`, a reusable
-workflow (`workflow_call` + `workflow_dispatch`).
+Any number of collectors can write to the shared Postgres database. They share
+one job table, so each only collects what the others have not.
 
-**The reliable trigger is external, not GitHub's own `schedule:` cron.**
-History of why: the original single-file, 8-cron-entry `collect.yml` went
-silent for 3 consecutive slots on 2026-10-12 — a documented GitHub bug
-where multiple `cron:` entries *in one workflow's schedule list* can
-silently collide and stop the whole workflow firing. That was fixed by
-splitting into 8 single-cron `collect_trigger_*.yml` files
-(commit `4a36376`). But the *new* single-cron files then ALSO missed their
-first two scheduled slots — and the long-standing, always-single-cron
-`keep_warm.yml` (`*/5 * * * *`, meant to fire every 5 min) was independently
-confirmed firing only every 6+ hours. That rules out multi-cron-collision
-as the whole story: GitHub's `schedule:` trigger is just best-effort and
-not trustworthy for a 4x/day cadence here, full stop — no further cron
-shuffling fixes it.
+| Collector | Needs | What it collects |
+|---|---|---|
+| GitHub Actions (`_collect_core.yml`), four times a day | `SERPAPI_KEY` secret | Google Flights fares for T+15 (the published headline), once a day |
+| A PC (`APIx Local Collection` task), hourly while it is on | `.env` with `DATABASE_URL` | All 50 pairs, from Google Flights, Ixigo and sometimes Akasa |
 
-**Fix**: a free cron-job.org account calls GitHub's REST API directly,
-4x/day, with a scoped PAT:
+Either one is enough for a daily headline index. The PC does not have to stay
+on: one hour a day covers all 50 pairs, and on days it is off GitHub still
+collects the headline. **Without either one there are no real fares**, runs fail
+and the index gets no new values.
+
+GitHub needs an API because, since 2026-12-17, Google does not serve search
+results to its servers (they get the Flights home page or a bot check), and
+Akasa and Ixigo do not answer them either. SpiceJet and EaseMyTrip refuse
+automated browsers from any address. Yatra, MakeMyTrip and Cleartrip have no
+live collector.
+
+**Rules the collector follows**
+
+- A day (UTC) has four 6-hour slots: 00, 06, 12 and 18. Each of the 50
+  route/horizon pairs is collected once per slot, T+15 (the headline) first.
+- A pair is done when Google Flights answered. Otherwise it stays `FAILED` in
+  `collection_jobs`, with the reason, and the next run retries it.
+- In live mode only observed fares are stored. A source with no data adds nothing.
+- Google Flights requests are 5 to 9 seconds apart. After three refusals in a
+  row it is left alone for the rest of the run.
+- A run fails (red on GitHub, exit code 1 in the local log) when fewer than half
+  of the routes have a real T+15 fare from the last 24 hours, or when
+  `DATABASE_URL` is set but unreachable.
+
+### Set up cloud collection (no PC needed)
+
+1. Create an account at [SerpApi](https://serpapi.com/users/sign_up) and copy its API key.
+2. Add it as the repository secret `SERPAPI_KEY`
+   (Settings, Secrets and variables, Actions, New repository secret).
+
+It uses 8 searches a day, 248 in a 31-day month; the free plan allows 250. For
+more days-ahead values, move to a bigger plan and list them in
+`SERPAPI_HORIZONS` in `_collect_core.yml`. Each value costs another 248 a month,
+so the 1,000-search plan covers four of the five.
+
+SerpApi is an independent company that reads Google's results; it is not licensed
+by Google. Google sued it and withdrew the case in December 2026, and could sue
+again. If it stops working, runs fail and say so.
+
+### Set up a PC collector (optional, fills in all 50 pairs)
+
+1. Create `.env` in the project folder containing `DATABASE_URL=<Neon connection string>`.
+2. Run `powershell -ExecutionPolicy Bypass -File scripts\setup_local_collection.ps1`
+
+It installs a separate environment, tests the sources and schedules hourly runs
+for whenever the PC is on and signed in. Logs are in
+`logs\local_collection_<date>.log`. To stop it:
+`Unregister-ScheduledTask -TaskName 'APIx Local Collection'`
+
+### When something looks wrong
+
+```bash
+python scripts/probe_sources.py                      # which sources answer from here
+gh workflow run _collect_core.yml -f probe=true      # the same, from GitHub
+gh workflow list --all                               # look for disabled_inactivity
+```
+
+If Google changes its page, the run keeps the page it could not read: as the
+`unreadable-google-page` artifact on GitHub, or in `data/raw/live/rpc/` on a PC.
+`services/collectors/google_flights_parser.py` is the only file that reads it.
+
+### Triggers on GitHub
+
+A cron-job.org account starts `_collect_core.yml` four times a day with a scoped
+token, because GitHub's own `schedule:` runs hours late or not at all:
 
 ```
 POST https://api.github.com/repos/AVATAR3905/apixw/actions/workflows/381804634/dispatches
@@ -52,38 +104,9 @@ Headers: Authorization: Bearer <PAT>, Accept: application/vnd.github+json,
 Body:    {"ref":"main"}
 ```
 
-381804634 is `_collect_core.yml`'s workflow ID (confirm with
-`gh api repos/AVATAR3905/apixw/actions/workflows --jq '.workflows[] | select(.path|test("_collect_core"))'`
-if it's ever recreated). This decouples the actual trigger timing from
-GitHub's internal scheduler entirely.
-
-The 8 `collect_trigger_*.yml` files are left in place as a free, harmless
-redundant backup — the scheduler's dedup window makes them a no-op if the
-external trigger already collected — but they are **not** the primary
-mechanism anymore. Check everything's recent history at once:
-
-```bash
-gh api "repos/AVATAR3905/apixw/actions/runs?per_page=50" --jq \
-  '.workflow_runs[] | "\(.created_at) \(.name) \(.status) \(.conclusion) \(.event)"' | sort
-```
-
-**The local "APIx Collection Cycle" scheduled task is disabled** (not
-deleted — re-enable with `Enable-ScheduledTask -TaskName "APIx Collection
-Cycle"` if you ever want local collection back). It used to scrape into the
-local `airfare_observatory.db` file independently of GitHub Actions, which
-made sense back when GitHub Actions committed its results to that same
-tracked file and the two needed reconciling — now that GitHub Actions
-writes directly to the shared Postgres instead, local collection would just
-be scraping into a SQLite file nothing downstream reads, so it's been
-turned off. The local SQLite file remains purely a local-dev fallback (see
-`database/session.py`): when `DATABASE_URL` isn't set (or the Postgres
-connection fails), the app transparently falls back to
-`sqlite:///./airfare_observatory.db`, same as always.
-
-The old "APIx GitHub Sync" scheduled task (pulling git commits every 30 min
-to pick up a freshly-committed DB file) is likewise obsolete and was already
-disabled — git commits no longer carry fresh data at all now, only code
-changes, so there's nothing for a sync task like that to do.
+381804634 is the workflow's ID. The 8 `collect_trigger_*.yml` files are a second
+trigger. GitHub disables scheduled workflows after 60 days without a commit, as
+happened on 2026-12-19; `keep_schedules_alive.yml` re-enables them weekly.
 
 ## 1. Check what's already running
 

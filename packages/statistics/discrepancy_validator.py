@@ -84,7 +84,9 @@ class CrossFeedDiscrepancyValidator:
             except (KeyError, TypeError, ValueError) as e:
                 logger.warning("Skipping malformed carrier-direct quote (%s): %s", e, d_key)
                 continue
-            a_id = airline_code_map.get(c_code, 1)
+            a_id = airline_code_map.get(c_code)
+            if a_id is None:
+                continue  # untracked airline: never file it under another carrier
             f_no = str(d_quote.get("flight_number", f"{c_code}-101"))
             dep = str(d_quote.get("departure_time", "08:00"))[:5]
 
@@ -178,6 +180,9 @@ class CrossFeedDiscrepancyValidator:
         fallback_count = 0
         for r_quote in rpc_quotes:
             c_code = r_quote.get("carrier_code", "6E")
+            a_id = airline_code_map.get(c_code)
+            if a_id is None:
+                continue  # untracked airline: never file it under another carrier
             f_no = str(r_quote.get("flight_number", f"{c_code}-101"))
             key = f"{c_code}_{f_no}"
 
@@ -188,7 +193,6 @@ class CrossFeedDiscrepancyValidator:
                 # Activate RPC as resilient fallback
                 fallback_count += 1
                 r_price = float(r_quote["total_fare"])
-                a_id = airline_code_map.get(c_code, 1)
 
                 audit = DiscrepancyAudit(
                     route_id=route_id,

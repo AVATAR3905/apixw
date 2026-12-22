@@ -20,20 +20,52 @@ name: Collect Core (reusable)
 # (airfare_observatory.db) is no longer updated or committed by this
 # workflow; it stays purely a local-dev fallback (see database/session.py).
 #
-# Known real tradeoff, not a hypothetical: GitHub's runners are datacenter
-# IPs, the same class of address IndiGo is already confirmed to block on IP
-# reputation alone. This can degrade or newly block sources that work fine
-# from a home connection (SpiceJet/Akasa/Ixigo/EaseMyTrip) -- watch the
-# jobs_success/jobs_failed split (search this workflow's logs for
-# "FULL-BASKET COLLECTION COMPLETE") before relying on this as the primary
-# collection path.
+# Google Flights does not serve search results to GitHub's servers (since
+# 2026-12-17: its home page or a bot check instead), so these runs need the
+# SERPAPI_KEY secret to collect real fares. An optional PC collector
+# (scripts/run_local_collection.ps1) shares the same job table; each collects
+# only what is still missing. See RESTART.md.
 
 on:
   workflow_call: {}
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: "Only test which sources answer from GitHub (no database access)"
+        type: boolean
+        default: false
 
 jobs:
+  probe:
+    if: ${{ inputs.probe }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements-collector.txt
+      - run: pip install -r requirements-collector.txt
+      - run: playwright install --with-deps chromium
+        timeout-minutes: 6
+        continue-on-error: true
+      - run: python -u scripts/probe_sources.py
+        env:
+          SCRAPE_MODE: live
+
+      - name: Keep the page Google returned, if it could not be read
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unreadable-google-page
+          path: data/raw/live/rpc/unreadable_google_page.html
+          if-no-files-found: ignore
+          retention-days: 7
+
   collect:
+    if: ${{ !inputs.probe }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     concurrency:
@@ -44,17 +76,32 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: "pip"
+          cache-dependency-path: requirements-collector.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-collector.txt
 
+      # Only the airline sites need a browser. Google Flights, the main source,
+      # does not, so a slow or failed browser install must not stop the run.
       - name: Install Playwright Chromium
         run: playwright install --with-deps chromium
+        timeout-minutes: 6
+        continue-on-error: true
 
       - name: Run full-basket real-data collection
-        run: python scripts/collect_full_real_coverage.py
+        run: python -u scripts/collect_full_real_coverage.py
         env:
           SCRAPE_MODE: live
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+
+      - name: Keep the page Google returned, if it could not be read
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unreadable-google-page
+          path: data/raw/live/rpc/unreadable_google_page.html
+          if-no-files-found: ignore
+          retention-days: 7

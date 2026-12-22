@@ -20,6 +20,7 @@ METHOD_WEIGHTS: Dict[str, float] = {
     "EMBEDDED": 0.97,
     "NETWORK": 0.96,
     "DOM_BROWSER": 0.95,
+    "PARTNER_API": 0.95,
     "RPC": 0.94,
     "LLM": 0.93,
     "VLM": 0.90,

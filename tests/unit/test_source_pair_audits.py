@@ -21,7 +21,7 @@ def client():
     return TestClient(app)
 
 
-def test_ota_scrapers_emit_feed_type():
+def test_ota_scrapers_emit_feed_type(carrier_baseline):
     """All 6 OTA scrapers must tag every quote with feed_type == 'OTA_AGGREGATOR'."""
     scrapers = [
         MakeMyTripScraper(),

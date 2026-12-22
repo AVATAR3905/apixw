@@ -106,7 +106,8 @@ class SourcePairAuditor:
                     price = float(quote["total_fare"])
                 except (KeyError, TypeError, ValueError):
                     continue
-                if price <= 0:
+                airline_id = airline_map.get(quote.get("carrier_code"))
+                if price <= 0 or airline_id is None:
                     continue
 
                 pairs_evaluated += 1
@@ -125,7 +126,7 @@ class SourcePairAuditor:
 
                 audit = DiscrepancyAudit(
                     route_id=route_id,
-                    airline_id=airline_map.get(quote.get("carrier_code", "6E"), 1),
+                    airline_id=airline_id,
                     flight_number=str(cluster["flight_number"]),
                     travel_date=travel_date,
                     advance_purchase_days=advance_days,

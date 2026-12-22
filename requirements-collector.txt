@@ -1,0 +1,29 @@
+# What a collection run needs, and nothing else (no OCR models, API server or
+# test tools). Used by GitHub Actions and scripts/setup_local_collection.ps1.
+#
+# Exact versions on purpose: an unattended job must not change behaviour because
+# a dependency released an update. After raising one, run
+# `python scripts/probe_sources.py` before merging.
+aiohttp==3.14.5
+apscheduler==3.11.4
+beautifulsoup4==4.15.0
+fast_flights==3.1.0
+fastapi==0.168.4
+httpx==0.29.0
+numpy==2.5.5
+pandas==3.1.2
+playwright==1.66.1
+primp==2.0.2
+psycopg==3.3.10
+psycopg-binary==3.3.10
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-dotenv==1.2.4
+PyYAML==6.0.5
+requests==2.34.2
+scikit-learn==1.10.0
+scipy==1.18.1
+selectolax==1.0.2
+SQLAlchemy==2.1.10
+statsmodels==0.15.0
+typing_extensions==4.16.0

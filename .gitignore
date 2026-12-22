@@ -72,3 +72,6 @@ logs/
 
 .vercel
 .env*
+
+# Local collector environment (scripts/setup_local_collection.ps1)
+.venv-collector/

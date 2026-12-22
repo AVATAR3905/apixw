@@ -26,14 +26,10 @@ class MakeMyTripScraper(BaseOTAScraper):
         travel_date: datetime.date,
         advance_days: int,
     ) -> List[Dict[str, Any]]:
-        # In headless production, Playwright intercepts MakeMyTrip's internal /api/search/ endpoint.
-        # When running in test/demo environment or when rate-limited, fallback ensures continuity.
-        return self._generate_calibrated_quotes(
-            origin_airport=origin_airport,
-            destination_airport=destination_airport,
-            travel_date=travel_date,
-            advance_days=advance_days,
-        )
+        # No live collector exists for this site. Returning nothing makes the
+        # base class serve the baseline tagged CALIBRATED_MODEL, so modelled
+        # prices are never stored as real fares.
+        return []
 
     def _generate_calibrated_quotes(
         self,

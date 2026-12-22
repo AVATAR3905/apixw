@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 logger = logging.getLogger(__name__)
 
 _IATA_RE = re.compile(r"^[A-Z]{3}$")
-_FLIGHT_NO_RE = re.compile(r"^[A-Z0-9]{2}-\d{3,4}$")
+_FLIGHT_NO_RE = re.compile(r"^[A-Z0-9]{2}-\d{1,4}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # Fields every parsed fare record must carry after our normalizer.

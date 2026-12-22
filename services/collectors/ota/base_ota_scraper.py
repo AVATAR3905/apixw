@@ -50,7 +50,7 @@ class BaseOTAScraper(ABC):
             source_id=self.source_id,
             source_name=self.source_name,
             failure_threshold=5,
-            recovery_timeout_seconds=60.0,
+            recovery_timeout_seconds=1800.0,  # one retry later in the run, not one per job
         )
 
     def scrape_corridor(
@@ -65,7 +65,7 @@ class BaseOTAScraper(ABC):
         Public entrypoint. Checks circuit breaker, tries live collection,
         falls back to calibrated realistic simulation if blocked or offline.
         """
-        if self.circuit_breaker.state == "OPEN":
+        if not self.circuit_breaker.allow_request():
             logger.warning(f"Circuit breaker tripped for {self.source_name}. Bypassing.")
             return []
 
