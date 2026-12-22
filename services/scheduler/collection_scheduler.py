@@ -9,9 +9,10 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database.session import SessionLocal
-from packages.schemas.models import CollectionJob, Route, Source
+from packages.schemas.models import CollectionJob, FareObservation, Route, Source
 from packages.shared.time_utils import utcnow
 from services.collectors.base import BaseConnector
+from services.collectors.circuit_breaker import CircuitBreaker
 from services.collectors.live_connector import LiveFlightConnector
 
 # Importing these registers every built-in OTA scraper (see
@@ -45,6 +46,19 @@ class CollectionScheduler:
         """Start of the 6-hour UTC collection slot containing ``now``."""
         return now.replace(
             hour=now.hour - now.hour % cls.SLOT_HOURS, minute=0, second=0, microsecond=0
+        )
+
+    @staticmethod
+    def pairs_with_recent_real_fares(db: Session, hours: int = 24) -> int:
+        """Route/horizon pairs with an observed fare in the last ``hours``, from any collector."""
+        return (
+            db.query(FareObservation.route_id, FareObservation.advance_purchase_days)
+            .filter(
+                FareObservation.search_timestamp >= utcnow() - datetime.timedelta(hours=hours),
+                FareObservation.is_synthetic.is_(False),
+            )
+            .distinct()
+            .count()
         )
 
     def trigger_collection_cycle(
@@ -120,7 +134,7 @@ class CollectionScheduler:
         jobs_skipped_already_done = 0
         total_quotes = 0
         real_quotes_by_source: Counter = Counter()
-        jobs_without_real_quotes = 0
+        carrier_breakers: Dict[str, CircuitBreaker] = {}
 
         from services.collectors.dual_feed_runner import run_dual_feed_collection
 
@@ -171,41 +185,30 @@ class CollectionScheduler:
                         job.error_message = str(e)
                         jobs_failed += 1
                 else:
-                    # Production authentic dual-feed collection (Carrier Direct + Google Flights RPC Validator)
+                    # Production collection: carrier-direct sites plus Google Flights.
                     real_quotes_in_job = 0
+                    google_answered = False
+                    problems = []
                     try:
                         reconciliation = run_dual_feed_collection(
                             route_code=route.route_code,
                             advance_days=horizon,
                             search_date=search_date,
+                            carrier_breakers=carrier_breakers,
                         )
                         observations = reconciliation.get("primary_observations", [])
-                        count = len(observations)
+                        total_quotes += len(observations)
                         for q in observations:
                             if not is_modelled_quote(q):
                                 real_quotes_by_source[q.get("feed_type", "UNKNOWN")] += 1
                                 real_quotes_in_job += 1
-                        job.status = "COMPLETED"
-                        job.completed_at = utcnow()
-                        job.collected_quotes_count = count
-                        jobs_success += 1
-                        total_quotes += count
+                        rpc_error = reconciliation.get("rpc_error")
+                        google_answered = rpc_error is None
+                        if rpc_error:
+                            problems.append(rpc_error)
                     except Exception as e:
-                        # Resilient fallback to connector job execution
-                        try:
-                            res = active_connector.execute_job(db, job)
-                            if res.success:
-                                job.status = "COMPLETED"
-                                job.completed_at = utcnow()
-                                jobs_success += 1
-                                total_quotes += res.quotes_parsed
-                            else:
-                                job.status = "FAILED"
-                                jobs_failed += 1
-                        except Exception as inner_e:
-                            job.status = "FAILED"
-                            job.error_message = f"{e} | {inner_e}"
-                            jobs_failed += 1
+                        db.rollback()
+                        problems.append(str(e))
 
                     # OTA collection: every scraper registered in
                     # services/collectors/ota/registry.py whose `sources` row
@@ -241,8 +244,20 @@ class CollectionScheduler:
                                 f"[!] Warning: {ota.source_name} OTA collection failed for "
                                 f"{route.route_code} T+{horizon}: {e}"
                             )
-                    if real_quotes_in_job == 0:
-                        jobs_without_real_quotes += 1
+
+                    # Done means real fares were stored, or Google confirmed that
+                    # none are on sale. Anything else stays FAILED, so the next
+                    # trigger in this slot (GitHub's or a local machine's) retries
+                    # exactly the missing pairs.
+                    job.collected_quotes_count = real_quotes_in_job
+                    if real_quotes_in_job or google_answered:
+                        job.status = "COMPLETED"
+                        job.completed_at = utcnow()
+                        jobs_success += 1
+                    else:
+                        job.status = "FAILED"
+                        job.error_message = "; ".join(problems)[:500] or "No source returned fares"
+                        jobs_failed += 1
                 db.commit()
 
         # Chain automated DailyIndexCalculatorService, CarrierInflationService, and VolatilityService
@@ -294,10 +309,11 @@ class CollectionScheduler:
             "jobs_skipped_already_done": jobs_skipped_already_done,
             "jobs_success": jobs_success,
             "jobs_failed": jobs_failed,
-            "jobs_without_real_quotes": jobs_without_real_quotes,
             "total_quotes_ingested": total_quotes,
             "real_quotes_ingested": sum(real_quotes_by_source.values()),
             "real_quotes_by_source": dict(real_quotes_by_source),
+            "pairs_with_real_fares_24h": self.pairs_with_recent_real_fares(db),
+            "pairs_expected": len(routes) * len(self.HORIZONS),
             "indices_computed": len(computed_indices),
             "carrier_indices_computed": len(carrier_indices),
             "volatility_corridors_analyzed": volatility_records,

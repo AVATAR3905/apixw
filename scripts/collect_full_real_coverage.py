@@ -23,16 +23,14 @@ from services.scheduler.collection_scheduler import CollectionScheduler  # noqa:
 
 
 def real_data_problem(summary: dict) -> str | None:
-    """Why this run should be reported as failed, or None if it is healthy.
+    """Why this run should be reported as failed, or None if the data is healthy.
 
-    Every job reports success even when all its sources were down, because a
-    modelled baseline price is stored in their place. That kept runs green
-    through a Google Flights outage from 2026-12-17.
+    Judged on what the database holds for the last 24 hours, not on this run
+    alone, so one collector may miss a slot as long as another one covers it.
     """
-    attempted = summary["jobs_total"]
-    empty = summary["jobs_without_real_quotes"]
-    if attempted and empty > attempted / 2:
-        return f"{empty} of {attempted} jobs collected no real fares from any source"
+    covered, expected = summary["pairs_with_real_fares_24h"], summary["pairs_expected"]
+    if covered < expected / 2:
+        return f"only {covered} of {expected} route/horizon pairs have a real fare from the last 24h"
     return None
 
 

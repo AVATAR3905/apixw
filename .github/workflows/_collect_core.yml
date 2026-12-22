@@ -50,6 +50,8 @@ jobs:
           cache: "pip"
       - run: pip install -r requirements.txt
       - run: playwright install --with-deps chromium
+        timeout-minutes: 6
+        continue-on-error: true
       - run: python scripts/probe_sources.py
         env:
           SCRAPE_MODE: live
@@ -81,8 +83,12 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
+      # Only the airline sites need a browser. Google Flights, the main source,
+      # does not, so a slow or failed browser install must not stop the run.
       - name: Install Playwright Chromium
         run: playwright install --with-deps chromium
+        timeout-minutes: 6
+        continue-on-error: true
 
       - name: Run full-basket real-data collection
         run: python scripts/collect_full_real_coverage.py

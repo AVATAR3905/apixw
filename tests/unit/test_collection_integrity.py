@@ -67,9 +67,7 @@ def test_open_breaker_allows_a_retry_after_the_recovery_timeout():
     assert breaker.state == "HALF_OPEN"
 
 
-@pytest.mark.parametrize(
-    ("attempted", "empty", "failed"), [(0, 0, False), (50, 25, False), (50, 26, True)]
-)
-def test_run_is_reported_failed_when_most_jobs_found_no_real_fares(attempted, empty, failed):
-    summary = {"jobs_total": attempted, "jobs_without_real_quotes": empty}
+@pytest.mark.parametrize(("covered", "failed"), [(50, False), (25, False), (24, True), (0, True)])
+def test_run_is_reported_failed_when_real_fares_are_stale(covered, failed):
+    summary = {"pairs_with_real_fares_24h": covered, "pairs_expected": 50}
     assert (real_data_problem(summary) is not None) is failed

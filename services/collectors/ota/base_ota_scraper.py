@@ -50,7 +50,7 @@ class BaseOTAScraper(ABC):
             source_id=self.source_id,
             source_name=self.source_name,
             failure_threshold=5,
-            recovery_timeout_seconds=60.0,
+            recovery_timeout_seconds=1800.0,  # one retry later in the run, not one per job
         )
 
     def scrape_corridor(

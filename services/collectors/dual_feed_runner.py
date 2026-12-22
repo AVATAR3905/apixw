@@ -8,7 +8,7 @@ import argparse
 import datetime
 import os
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 # Ensure project root in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
@@ -16,7 +16,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 from database.session import SessionLocal
 from packages.statistics.discrepancy_validator import CrossFeedDiscrepancyValidator
 from services.collectors.carrier_direct_scraper import CarrierDirectScraper
-from services.collectors.real_fare_normalizer import RealFareNormalizer
+from services.collectors.circuit_breaker import CircuitBreaker
+from services.collectors.real_fare_normalizer import RealFareNormalizer, is_modelled_quote
 from services.collectors.real_flight_connector import RealFlightRPCConnector
 
 
@@ -35,6 +36,7 @@ def run_dual_feed_collection(
     route_code: str = "DEL-BOM",
     advance_days: int = 7,
     search_date: datetime.date = None,
+    carrier_breakers: Optional[Dict[str, CircuitBreaker]] = None,
 ) -> Dict[str, Any]:
     """
     Executes dual-feed collection cycle:
@@ -44,11 +46,20 @@ def run_dual_feed_collection(
     4. Persists normalized real-world observations (is_synthetic=False).
 
     Feed behaviour follows ``SCRAPE_MODE``:
-    - live:       carrier direct + RPC both hit the network.
+    - live:       carrier direct + RPC both hit the network. Only observed fares
+                  are kept; a source that returns none contributes nothing.
     - calibrated: both feeds use determininistic baselines (fully offline).
     - hybrid:     carrier direct serves the calibrated baseline (fast, stable)
                   while RPC hits Google Flights live for real aggregator prices.
+
+    Pass the same ``carrier_breakers`` dict for every job in a cycle, so a carrier
+    site that keeps returning nothing is skipped instead of timing out each time.
+
+    The result's ``rpc_error`` is None when Google Flights answered (even with no
+    flights), otherwise the reason it could not be read.
     """
+    if carrier_breakers is None:
+        carrier_breakers = {}
     if search_date is None:
         search_date = datetime.date.today()
 
@@ -89,6 +100,18 @@ def run_dual_feed_collection(
         # just failing fast. Only the two verified-working carrier-direct
         # sources are queried.
         for c_code in ["SG", "QP"]:
+            breaker = carrier_breakers.setdefault(
+                c_code,
+                CircuitBreaker(
+                    source_id=5,
+                    source_name=carrier_display_name(c_code),
+                    failure_threshold=3,
+                    recovery_timeout_seconds=1800,
+                ),
+            )
+            if not breaker.allow_request():
+                print(f"      -> {carrier_display_name(c_code)} skipped: no fares in recent attempts.")
+                continue
             print(f"      -> Querying {carrier_display_name(c_code)} booking portal...")
             c_res = direct_scraper.scrape_carrier_corridor(
                 carrier_code=c_code,
@@ -98,6 +121,12 @@ def run_dual_feed_collection(
                 search_date=search_date,
                 db=db,
             )
+            if settings.SCRAPE_MODE == "live":
+                c_res = [q for q in c_res if not is_modelled_quote(q)]
+            if c_res:
+                breaker._record_success()
+            else:
+                breaker._record_failure()
             print(
                 f"      -> {carrier_display_name(c_code)} returned {len(c_res)} quote(s)."
             )
@@ -112,6 +141,7 @@ def run_dual_feed_collection(
         # -------------------------------------------------------------
         print("\n[Feed 2: Validator & Fallback] Querying Google Flights Real-Time RPC Feed...")
         rpc_connector = RealFlightRPCConnector()
+        rpc_error = None
         try:
             rpc_quotes = rpc_connector.search_corridor_horizon(
                 origin_airport=origin,
@@ -129,6 +159,7 @@ def run_dual_feed_collection(
             # collected above.
             print(f"      -> RPC feed unavailable, continuing with carrier-direct only ({e})")
             rpc_quotes = []
+            rpc_error = str(e)
         print(f"      -> Collected {len(rpc_quotes)} live aggregator quotes for cross-validation.")
 
         # -------------------------------------------------------------
@@ -201,6 +232,7 @@ def run_dual_feed_collection(
         )
         print("=" * 85 + "\n")
 
+        reconciliation["rpc_error"] = rpc_error
         return reconciliation
 
     finally:
