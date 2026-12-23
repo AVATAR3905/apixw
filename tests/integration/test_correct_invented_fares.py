@@ -1,6 +1,7 @@
 """The correction of the index history: preview changes nothing, and it can be undone."""
 
 import datetime
+import itertools
 
 import pytest
 from sqlalchemy import create_engine, func, inspect, select
@@ -34,6 +35,7 @@ def live(tmp_path):
             Source(id=6, name="Google Flights", type="AGGREGATOR", access_method="RPC"),
             Source(id=7, name="MakeMyTrip India", type="OTA", access_method="PLAYWRIGHT"),
             Airline(id=1, code="6E", name="IndiGo"),
+            Airline(id=2, code="AI", name="Air India"),
         ])
         for i, code in enumerate(("DEL-BOM", "DEL-BLR"), start=1):
             db.add(Route(id=i, route_code=code, origin="Delhi", destination=code[4:],
@@ -42,10 +44,10 @@ def live(tmp_path):
                                effective_from=DEMO_DAY))
 
         def fares(day, fare, routes=(1, 2), **kind):
-            for route in routes:
+            for route, airline in itertools.product(routes, (1, 2)):
                 for ahead in (1, 7, 15, 30, 45):
                     db.add(FareObservation(**{
-                        "source_id": 6, "route_id": route, "airline_id": 1,
+                        "source_id": 6, "route_id": route, "airline_id": airline,
                         "search_timestamp": datetime.datetime.combine(day, datetime.time(6)),
                         "travel_date": day + datetime.timedelta(days=ahead),
                         "advance_purchase_days": ahead, "flight_number": "6E-1",
@@ -110,7 +112,7 @@ def test_apply_uses_observed_fares_only_and_restore_undoes_it(live):
         flagged = db.query(FareObservation).filter(
             FareObservation.source_id == 7, FareObservation.is_synthetic.is_(True)
         )
-        assert flagged.count() == 10
+        assert flagged.count() == 20
         assert db.scalar(select(func.count(ForecastSnapshot.id))) == 0
         assert {c.base_period_date for c in db.query(CarrierIndex)} == {base}
 

@@ -10,7 +10,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from database.session import SessionLocal
-from packages.schemas.models import CollectionJob, FareObservation, Route, Source
+from packages.schemas.models import CollectionJob, FareObservation, IndexValue, Route, Source
 from packages.shared.time_utils import utcnow
 from packages.statistics.recent_fares import observed_fare
 from services.collectors.base import BaseConnector
@@ -343,7 +343,18 @@ class CollectionScheduler:
             print(f"[!] Warning: Automated post-collection volatility calculation error: {e}")
 
         covered = self.pairs_with_recent_real_fares(db)
+        latest = (
+            db.query(func.max(IndexValue.period_start))
+            .filter(
+                IndexValue.index_type == f"HEADLINE_T{self.HEADLINE_HORIZON}",
+                IndexValue.series_type == "HEADLINE",
+                IndexValue.route_id.is_(None),
+                IndexValue.period_start <= search_date,
+            )
+            .scalar()
+        )
         return {
+            "index_age_days": (search_date - latest).days if latest else None,
             "search_date": search_date.isoformat(),
             "jobs_total": jobs_created,
             "jobs_skipped_already_done": jobs_skipped_already_done,
