@@ -11,7 +11,10 @@ from sqlalchemy.pool import StaticPool
 from apps.api.main import app
 from database.session import get_db
 from packages.schemas.models import Airline, Base, FareObservation, Route, Source
+from packages.shared.time_utils import utcnow
 from packages.statistics.recent_fares import recent_since
+from services.collectors.health_service import CollectorHealthService
+from services.scheduler.collection_scheduler import CollectionScheduler
 
 LATEST = datetime.datetime(2026, 12, 22, 18, 30)
 
@@ -89,3 +92,13 @@ def test_score_brackets_cover_every_score_once(db):
         add(db, 0, 5000.0, score=score)
     dist = TestClient(app).get("/api/v1/data-quality").json()["score_distribution"]
     assert [d["percentage"] for d in dist] == [28.6, 28.6, 14.3, 28.6]
+
+
+def test_only_sites_that_can_be_read_count_as_collected(db):
+    now = utcnow()
+    for source_id in (1, 10):
+        add(db, 0, 5000.0, ahead=15, source_id=source_id, search_timestamp=now)
+    assert list(CollectorHealthService.recent_real_fares(db)) == [1]
+    db.query(FareObservation).filter(FareObservation.source_id == 1).delete()
+    db.commit()
+    assert CollectionScheduler.pairs_with_recent_real_fares(db) == {}

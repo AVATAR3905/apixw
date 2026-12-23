@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from database.session import SessionLocal
 from packages.schemas.models import CollectionJob, FareObservation, Route, Source
 from packages.shared.time_utils import utcnow
+from packages.statistics.recent_fares import observed_fare
 from services.collectors.base import BaseConnector
 from services.collectors.circuit_breaker import CircuitBreaker
 from services.collectors.live_connector import LiveFlightConnector
@@ -58,7 +59,7 @@ class CollectionScheduler:
             db.query(FareObservation.advance_purchase_days, FareObservation.route_id)
             .filter(
                 FareObservation.search_timestamp >= utcnow() - datetime.timedelta(hours=hours),
-                FareObservation.is_synthetic.is_(False),
+                observed_fare(),
             )
             .distinct()
         )
