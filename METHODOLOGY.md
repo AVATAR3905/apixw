@@ -168,7 +168,7 @@ window, so DHM now carries the larger of the two small weights.
 
 ### 4.0 When a national value is published
 
-A national value needs fares on at least 80% of the basket's routes that day (`MINIMUM_ACCEPTABLE_COVERAGE`). Below that no value is published, route-level values are kept, and the last published value stays the latest, with its age in `age_days`. Missing days are never filled with estimates.
+A national value needs fares on at least 80% of the basket's routes that day (`MINIMUM_ACCEPTABLE_COVERAGE`). Below that no value is published, route-level values are kept, and the last published value stays the latest, with its age in `age_days`. Missing days are never filled with estimates. The same applies when fewer than half of the routes have fares from two or more airlines (`_unsupported` in `calculator_service.py`): the prices of one airline do not stand for the market.
 
 ### 4.1 Governance & Policy Intelligence Definitions (v2.2)
 

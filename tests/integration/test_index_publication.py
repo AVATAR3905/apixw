@@ -44,9 +44,9 @@ def db():
     session.close()
 
 
-def add_fares(db, day, routes, fare):
+def add_fares(db, day, routes, fare, routes_with_one_airline=0):
     for i in range(1, routes + 1):
-        for airline in (1, 2):
+        for airline in (1,) if i <= routes_with_one_airline else (1, 2):
             db.add(
                 FareObservation(
                     source_id=1, airline_id=airline, route_id=i, flight_number=f"X{airline}-10{i}",
@@ -88,6 +88,15 @@ def test_low_coverage_day_keeps_route_values_but_no_national_one(db):
     calculate(db, DAY)
     assert national(db, DAY) == []
     assert routes_published(db, DAY) == 7
+
+
+@pytest.mark.parametrize(("one_airline", "value"), [(5, [120.0]), (6, [])])
+def test_one_airline_does_not_stand_for_the_market(db, one_airline, value):
+    add_fares(db, BASE_DAY, 10, 5000.0)
+    add_fares(db, DAY, 10, 6000.0, routes_with_one_airline=one_airline)
+    calculate(db, DAY)
+    assert national(db, DAY) == value
+    assert routes_published(db, DAY) == 10
 
 
 def test_the_value_appears_once_enough_routes_are_collected(db):

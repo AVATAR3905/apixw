@@ -25,9 +25,10 @@ jobs:
   correct:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # Shared with the collection, so the two never run at the same time.
+    # Writing never happens during a collection. A preview only reads, so it stays out
+    # of that queue: GitHub keeps one waiting run and would drop a waiting collection.
     concurrency:
-      group: apix-collection
+      group: ${{ inputs.mode == 'preview' && format('preview-{0}', github.run_id) || 'apix-collection' }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4

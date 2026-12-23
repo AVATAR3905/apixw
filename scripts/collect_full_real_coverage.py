@@ -43,6 +43,10 @@ def real_data_problem(summary: dict) -> str | None:
         )
     if summary.get("index_error"):
         return f"fares were stored but the index could not be calculated ({summary['index_error']})"
+    # One day may be missed; the usual reason is that only one airline could be read.
+    age = summary.get("index_age_days", 0)
+    if age is None or age > 1:
+        return f"the index was last published {'never' if age is None else f'{age} days ago'}"
     return None
 
 

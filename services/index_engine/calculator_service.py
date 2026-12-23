@@ -35,7 +35,7 @@ class DailyIndexCalculatorService:
 
     # Quality thresholds (Skytra/FAX inspired)
     MIN_ROUTES_FOR_LIVE = 8  # Min 8 of 10 routes for LIVE status
-    MIN_CARRIERS_PER_ROUTE = 2  # Min 2 carriers per route
+    MIN_CARRIERS_PER_ROUTE = 2  # Needed on at least half of the routes, see _unsupported
     MIN_COVERAGE_FOR_BETA = 80.0  # Min 80% coverage for BETA
     MIN_COVERAGE_FOR_LIVE = 90.0  # Min 90% coverage for LIVE
     MOVING_AVG_WINDOW = 28  # 28-day moving average (Skytra)
@@ -67,6 +67,23 @@ class DailyIndexCalculatorService:
             require_continuity=require_continuity,
         )
         return {rcode: est["representative_price"] for rcode, est in estimates.items()}
+
+    @classmethod
+    def _unsupported(cls, nat_result: Dict[str, Any], estimates: Dict[str, Any]) -> Optional[str]:
+        """Why the fares of a day cannot carry a national value, or None if they can.
+
+        Some small routes have one airline. When most routes do, only one airline
+        could be read, and its prices are not the market's: on 2026-12-20 that alone
+        would have moved the index from 125 to 183.
+        """
+        if nat_result["is_low_coverage"]:
+            return f"only {nat_result['coverage_rate']:.0f}% of routes have fares"
+        several = sum(
+            e.get("carrier_count", 0) >= cls.MIN_CARRIERS_PER_ROUTE for e in estimates.values()
+        )
+        if several * 2 < len(estimates):
+            return f"only {several} of {len(estimates)} routes have fares from two airlines"
+        return None
 
     @classmethod
     def _route_estimates_for_series(
@@ -544,10 +561,11 @@ class DailyIndexCalculatorService:
                 # A national value needs most of the basket: with one or two routes
                 # it would jump with whichever route happened to be collected. The
                 # last published value stays the latest until coverage is back.
-                if nat_result["is_low_coverage"]:
+                unsupported = cls._unsupported(nat_result, current_estimates)
+                if unsupported:
                     logger.warning(
-                        "Not publishing %s %s for %s: only %.0f%% of routes have fares",
-                        series_name, index_type, observation_date, nat_result["coverage_rate"],
+                        "Not publishing %s %s for %s: %s",
+                        series_name, index_type, observation_date, unsupported,
                     )
                 else:
                     db.add(nat_record)
@@ -847,7 +865,7 @@ class DailyIndexCalculatorService:
                 bootstrap_replications=core_variance.get("n_bootstrap") if core_variance else None,
                 variance_method=core_variance.get("method") if core_variance else None,
             )
-            if not nat["is_low_coverage"]:
+            if not cls._unsupported(nat, core_current_estimates):
                 db.add(rec)
                 created.append(rec)
 

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from packages.schemas.models import FareObservation, Source
 from packages.shared.time_utils import utcnow
+from packages.statistics.recent_fares import observed_fare
 
 # Feeds that are meant to deliver fares. The government datasets are not.
 _NON_FARE_SOURCE_TYPES = ("GOVERNMENT_DATA", "SYNTHETIC_FEED")
@@ -98,7 +99,7 @@ class CollectorHealthService:
             )
             .filter(
                 FareObservation.search_timestamp >= utcnow() - datetime.timedelta(hours=hours),
-                FareObservation.is_synthetic.is_(False),
+                observed_fare(),
             )
             .group_by(FareObservation.source_id)
             .all()

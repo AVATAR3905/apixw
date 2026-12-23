@@ -54,8 +54,10 @@ live collector.
   row it is left alone for the rest of the run.
 - A run fails (red on GitHub, exit code 1 in the local log) when fewer than
   80% of the routes have a real T+15 fare from the last 24 hours (the index is not
-  published below that), when the index could not be calculated, or when the
-  database does not answer within about two minutes.
+  published below that), when the index could not be calculated or was last published more
+  than a day ago, or when the database does not answer within about two minutes.
+- No national value is published either when fewer than half of the routes have
+  fares from two or more airlines: one airline does not stand for the market.
 
 ### Set up cloud collection (no PC needed)
 

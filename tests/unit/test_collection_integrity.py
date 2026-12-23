@@ -86,6 +86,16 @@ def test_run_is_reported_failed_when_the_index_could_not_be_calculated():
     assert "bad weights" in real_data_problem(summary)
 
 
+@pytest.mark.parametrize(("age", "failed"), [(0, False), (1, False), (2, True), (None, True)])
+def test_run_is_reported_failed_when_the_index_is_not_updated(age, failed):
+    summary = {
+        "headline_routes_with_real_fares_24h": 10,
+        "headline_routes_expected": 10,
+        "index_age_days": age,
+    }
+    assert (real_data_problem(summary) is not None) is failed
+
+
 def test_unreachable_database_is_not_replaced_by_a_local_file():
     assert storage_problem({"DATABASE_URL"}, "sqlite") is True
     assert storage_problem({"DATABASE_URL"}, "postgresql") is False
