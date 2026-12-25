@@ -374,7 +374,7 @@ function MarketDynamicsContent() {
                   30-DAY AIRLINE PRICE TRAJECTORIES (T+{carrierHorizon} HORIZON)
                 </span>
               </div>
-              <span className="text-[11px] text-mid-gray font-sans">Normalized: 2026-08-01 = 100.00</span>
+              <span className="text-[11px] text-mid-gray font-sans">Normalized: 2026-09-09 = 100.00</span>
             </div>
 
             <LineChart
@@ -762,7 +762,7 @@ function MarketDynamicsContent() {
                 <Fuel className="h-4 w-4 text-ink" />
                 INDEXED TRAJECTORIES: AIRFARE INDEX VS ATF SPOT RATE
               </span>
-              <span className="text-[11px] text-mid-gray font-sans">Baseline: 2026-08-01 = 100.00</span>
+              <span className="text-[11px] text-mid-gray font-sans">Baseline: 2026-09-09 = 100.00</span>
             </div>
 
             <LineChart

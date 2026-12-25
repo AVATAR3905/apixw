@@ -254,7 +254,7 @@ export default function RouteMatrixPage() {
                                 <span>{c.name} ({c.airports}) Aviation Dynamics</span>
                               </div>
                               <p className="text-xs text-mid-gray max-w-xl font-sans">
-                                Monitored across {c.carriers} with ~{c.flights} daily nonstop scheduled flights. Base fare relative is indexed against the August 1, 2026 reference anchor.
+                                Monitored across {c.carriers} with ~{c.flights} daily nonstop scheduled flights. Base fare relative is indexed against the September 9, 2026 reference anchor.
                               </p>
                             </div>
 

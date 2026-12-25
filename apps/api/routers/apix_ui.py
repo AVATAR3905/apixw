@@ -40,6 +40,7 @@ from packages.schemas.models import (
 from packages.shared.config import settings
 from packages.statistics.benchmark_matcher import AIRFARE_CPI, MIN_MONTHS_FOR_CORRELATION
 from packages.statistics.estimators import RepresentativePriceEstimator
+from packages.statistics.recent_fares import observed_or_demo
 
 router = APIRouter(tags=["APIx Viewer"])
 
@@ -231,6 +232,7 @@ def _live_route_rep(
     q = (
         session.query(FareObservation)
         .filter(
+            observed_or_demo(session),
             FareObservation.route_id == route.id,
             FareObservation.availability_status == "AVAILABLE",
             FareObservation.cabin_class == "ECONOMY",
@@ -627,6 +629,7 @@ def heatmap(
     rows = (
         session.query(FareObservation)
         .filter(
+            observed_or_demo(session),
             FareObservation.route_id == route_obj.id,
             FareObservation.availability_status == "AVAILABLE",
             FareObservation.cabin_class == "ECONOMY",
@@ -665,6 +668,7 @@ def elasticity(
     route_obj = _route(session, route)
     _check_date_range(date_from, date_to)
     q = session.query(FareObservation).filter(
+        observed_or_demo(session),
         FareObservation.route_id == route_obj.id,
         FareObservation.availability_status == "AVAILABLE",
         FareObservation.cabin_class == "ECONOMY",
@@ -779,7 +783,7 @@ def backtest(
         method=method,
         benchmark_source="MoSPI CPI item 07.3.3.1.2.01, Airfare (domestic), All India Combined, 2024=100",
         benchmark_version=AIRFARE_CPI,
-        base_period_used=base_period or "2026-08",
+        base_period_used=base_period or settings.BASE_PERIOD[:7],
         apix_base_period_ref=BASE_PERIOD.isoformat(),
         correlation=correlation,
         mean_abs_deviation_pct=mean_abs_dev_pct,

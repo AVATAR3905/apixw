@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from database.session import SessionLocal
 from packages.schemas.models import IndexValue, Route, Source
+from packages.shared.config import settings
 from packages.statistics.benchmark_matcher import BenchmarkMatcherService
 from packages.statistics.estimators import RepresentativePriceEstimator
 from packages.statistics.fuel_context import ATFContextService
@@ -130,7 +131,7 @@ def run_demo_rehearsal():
         )
         if latest_headline:
             print(
-                f"[*] Latest Headline Index: {latest_headline.index_value:.2f} (Base: 2026-08-01 = 100)"
+                f"[*] Latest Headline Index: {latest_headline.index_value:.2f} (Base: {settings.BASE_PERIOD} = 100)"
             )
             print("    - Anchor Horizon:      T+15 (Two-Week Advance Purchase)")
             print("    - Series Basis:        Base Fare Basis (Pure Carrier Pricing Behavior)")

@@ -21,9 +21,9 @@ Where:
 - $P_{j,t,T+15}$: **Jevons cell mean** — the geometric mean of carrier-level lowest basic
   economy fares on route corridor $j$ on observation date $t$ anchored at **$T+15$** advance
   purchase (elementary aggregate, see §1.1).
-- $P_{j,0,T+15}$: Base period representative airfare on route corridor $j$ (Base Period: `BASE_PERIOD` in `packages/shared/config.py`, now August 1, 2026 = 100.00).
-  **Known problem:** the stored fares for August 2026 are demo data, so the current base is not an observed
-  price level and "100" has no real-world meaning yet. See
+- $P_{j,0,T+15}$: Base period representative airfare on route corridor $j$ (Base Period: `BASE_PERIOD` in `packages/shared/config.py`, now September 9, 2026 = 100.00).
+  It is the first day with observed fares on every route. The stored fares for August 2026 are demo data and
+  fares stored under MakeMyTrip, Yatra and Cleartrip were generated; neither is used. See
   "Correct the index history" in `RESTART.md`.
 - $M$: Number of monitored corridors in the basket ($M=10$).
 

@@ -1,6 +1,10 @@
 """Statistical and integrity tests for ATF fuel context vertical."""
 
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
 from database.session import SessionLocal
+from packages.schemas.models import Base
 from packages.statistics.fuel_context import ATFContextService
 
 
@@ -32,7 +36,7 @@ def test_synchronized_fuel_airfare_series():
         aug_01 = next(s for s in series if s["date"] == "2026-08-01")
         assert aug_01["atf_price_kl"] == 94200.0
         assert aug_01["atf_index"] >= 100.0
-        assert aug_01["airfare_index"] >= 100.0
+        assert aug_01["airfare_index"] > 0
 
         aug_28 = next(s for s in series if s["date"] == "2026-08-28")
         assert aug_28["atf_price_kl"] == 97800.0
@@ -40,6 +44,15 @@ def test_synchronized_fuel_airfare_series():
 
     finally:
         db.close()
+
+
+def test_no_airfare_index_is_made_up_for_a_day_without_one():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        series = ATFContextService.get_synchronized_fuel_airfare_series(db, location="Delhi")
+    assert len(series) == 5
+    assert {s["airfare_index"] for s in series} == {None}
 
 
 def test_non_causal_statement_and_cost_share():

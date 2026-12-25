@@ -149,6 +149,7 @@ class DGCABenchmarkComparator:
         is unavailable (keeps this comparator dependency-light).
         """
         from packages.statistics.estimators import RepresentativePriceEstimator
+        from packages.statistics.recent_fares import observed_or_demo
 
         y, m = int(month[:4]), int(month[5:7])
         month_start = datetime.date(y, m, 1)
@@ -160,6 +161,7 @@ class DGCABenchmarkComparator:
         observations = (
             db.query(FareObservation)
             .filter(
+                observed_or_demo(db, anchor),
                 FareObservation.route_id == route_id,
                 FareObservation.advance_purchase_days == HEADLINE_LEAD,
                 FareObservation.search_timestamp

@@ -89,7 +89,7 @@ export default function MethodologyPage() {
           <div className="rounded-nested border border-hairline bg-canvas p-3.5 space-y-1">
             <span className="text-ink font-bold">P_(j, 0, T+15) (Reference Base)</span>
             <p className="text-mid-gray text-[11px] font-sans">
-              Reference price observed on baseline date (2026-08-01 = 100.00) under identical advance purchase conditions.
+              Reference price observed on baseline date (2026-09-09 = 100.00) under identical advance purchase conditions.
             </p>
           </div>
           <div className="rounded-nested border border-hairline bg-canvas p-3.5 space-y-1">

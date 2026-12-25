@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from database.session import SessionLocal
 from packages.schemas.models import Airline, MethodologyVersion, Route, Source
+from packages.shared.config import settings
 from packages.shared.time_utils import utcnow
 
 
@@ -404,7 +405,7 @@ def seed_methodology(db: Session):
             MethodologyVersion(
                 version=version,
                 name="India Airfare Price Index (Modified Laspeyres with Fare-Mix Protection & T+15 Anchor)",
-                base_period="2026-08-01",
+                base_period=settings.BASE_PERIOD,
                 anchor_lead_time="T+15",
                 price_estimator="LOWEST_ECONOMY_JEVONS_GEOMETRIC_MEAN",
                 missing_data_method="EXCLUDE_SOLD_OUT_RECORD_COVERAGE",
