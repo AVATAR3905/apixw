@@ -79,6 +79,13 @@ class RealFareNormalizer:
             if not (1500.0 <= total <= 60000.0):
                 continue
 
+            flown = f"{q.get('origin_airport') or route.origin_airport}-" \
+                    f"{q.get('destination_airport') or route.destination_airport}".upper()
+            if flown != f"{route.origin_airport}-{route.destination_airport}":
+                logger.warning("Skipping %s: a fare for %s was offered for %s",
+                               q.get("flight_number", "?"), flown, route.route_code)
+                continue
+
             c_code = q.get("carrier_code")
             if not c_code:
                 logger.warning("Skipping quote with no carrier_code: %s", q.get("flight_number", "?"))

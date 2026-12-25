@@ -4,7 +4,7 @@ import datetime
 import itertools
 
 import pytest
-from sqlalchemy import create_engine, func, inspect, select
+from sqlalchemy import create_engine, event, func, inspect, select
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import (
@@ -18,7 +18,7 @@ from packages.schemas.models import (
     RouteWeight,
     Source,
 )
-from scripts.correct_invented_fares import choose_base, restore, run
+from scripts.correct_invented_fares import choose_base, misfiled_fares, restore, run
 
 DEMO_DAY = datetime.date(2026, 8, 1)
 FIRST_REAL_DAY = datetime.date(2026, 9, 9)
@@ -119,6 +119,44 @@ def test_apply_uses_observed_fares_only_and_restore_undoes_it(live):
     with live.begin() as conn:
         restore(conn)
     assert contents(live) == before
+
+
+def test_akasa_flights_from_delhi_stored_for_another_route_are_found(live):
+    day = datetime.datetime.combine(MIXED_DAY, datetime.time(6))
+    with Session(live) as db:
+        db.add_all([
+            Source(id=5, name="Carrier Direct Booking Scraper", type="AIRLINE", access_method="WEB"),
+            Airline(id=3, code="QP", name="Akasa Air"),
+            Route(id=3, route_code="BOM-BLR", origin="Mumbai", destination="Bengaluru",
+                  origin_airport="BOM", destination_airport="BLR", active=False),
+        ])
+        for route, flight, feed in [
+            (2, "QP-1302", "CARRIER_DIRECT"),
+            (3, "QP-1302", "CARRIER_DIRECT"),  # a Delhi flight: wrong
+            (3, "QP-1139", "CARRIER_DIRECT"),
+            (3, "QP-1302", "RPC_FALLBACK"),
+        ]:
+            db.add(FareObservation(
+                source_id=5, route_id=route, airline_id=3, search_timestamp=day,
+                travel_date=MIXED_DAY + datetime.timedelta(days=15), advance_purchase_days=15,
+                flight_number=flight, base_fare=9000.0, total_fare=11000.0, is_synthetic=False,
+                feed_type=feed, extraction_method="NETWORK_API",
+            ))
+        db.commit()
+    f = FareObservation.__table__
+    with live.connect() as conn:
+        found = conn.execute(
+            select(f.c.route_id, f.c.flight_number, f.c.feed_type).where(misfiled_fares(conn))
+        ).all()
+    assert found == [(3, "QP-1302", "CARRIER_DIRECT")]
+
+
+def test_the_database_is_not_left_idle_during_the_calculation(live):
+    pings = []
+    event.listen(live, "before_cursor_execute",
+                 lambda conn, cursor, sql, *_: pings.append(sql) if sql == "SELECT 1" else None)
+    run(live, base=None, apply=False)
+    assert len(pings) == 3  # one for each day with observed fares
 
 
 def test_a_failed_correction_leaves_everything_as_it_was(live, monkeypatch):

@@ -15,6 +15,7 @@ import datetime
 import logging
 import re
 from typing import Any, Dict, List
+from urllib.parse import parse_qs, urlparse
 
 from packages.shared.config import settings
 from services.collectors.ota.base_ota_scraper import BaseOTAScraper
@@ -27,11 +28,7 @@ from services.collectors.ota.registry import register_ota_scraper
 
 logger = logging.getLogger(__name__)
 
-# City names ixigo's "From"/"To" autocomplete indexes on, for the 10 basket
-# airports. Verified live for DEL/BOM; the others follow the same
-# type-then-click-first-suggestion pattern but weren't individually
-# confirmed -- a route ixigo doesn't serve just yields no suggestion and the
-# scrape safely no-ops to the calibrated baseline.
+# City names typed into ixigo's "From"/"To" lists, for the airports of the basket.
 _IXIGO_CITY_NAMES = {
     "DEL": "New Delhi", "BOM": "Mumbai", "BLR": "Bengaluru", "CCU": "Kolkata",
     "HYD": "Hyderabad", "MAA": "Chennai", "IXS": "Silchar", "DHM": "Dharamsala",
@@ -112,6 +109,10 @@ class IxigoScraper(BaseOTAScraper):
                 page.wait_for_timeout(500)
                 page.get_by_text("Search", exact=True).first.click()
                 page.wait_for_timeout(12000)
+                if not self._searched_for(page.url, origin_airport, destination_airport, travel_date):
+                    logger.warning("ixigo: the search for %s-%s %s did not open",
+                                   origin_airport, destination_airport, travel_date)
+                    return []
 
                 quotes = extract_cards_from_dom(
                     page, "[class*='Listing_listItem']", travel_date.isoformat()
@@ -139,57 +140,55 @@ class IxigoScraper(BaseOTAScraper):
     def _fill_ixigo_city(
         page, label: str, city_name: str, iata_code: str, test_id: str
     ) -> bool:
+        """Select an airport, and confirm that the form shows its code afterwards."""
         try:
-            # Skip entirely if the field already shows the right airport --
-            # avoids a same-text collision (typing "New Delhi" over a field
-            # that already reads "DEL - New Delhi" makes the pre-existing
-            # display text match the freshly-typed suggestion search too).
-            current = page.locator(f"[data-testid='{test_id}']")
-            if current.count() and iata_code.upper() in (current.first.inner_text() or "").upper():
+            field = page.locator(f"[data-testid='{test_id}']").first
+            if iata_code.upper() in (field.text_content() or ""):
                 return True
 
-            page.get_by_text(label, exact=True).first.click()
+            # Selecting "From" opens the "To" list by itself.
+            if not page.locator("input:focus").count():
+                page.get_by_text(label, exact=True).first.click(timeout=5000)
             page.wait_for_timeout(600)
             page.keyboard.type(city_name, delay=30)
-            page.wait_for_timeout(1200)
-            suggestion = page.get_by_text(city_name, exact=False).first
-            suggestion.click(timeout=5000)
-            return True
+            # By code: the city's name is also on hotels, metro links and hidden labels.
+            page.locator("[role='listitem']:visible").filter(
+                has_text=re.compile(rf"^\s*{iata_code.upper()}")
+            ).first.click(timeout=5000)
+            page.wait_for_timeout(300)
+            return iata_code.upper() in (field.text_content() or "")
         except Exception as e:
-            logger.warning("ixigo: could not select %s=%s: %s", label, city_name, e)
+            logger.warning("ixigo: could not select %s=%s: %s", label, city_name, str(e)[:200])
             return False
 
     @staticmethod
     def _click_ixigo_calendar_date(page, target_date: datetime.date) -> bool:
-        """Same two-month side-by-side calendar pattern as Akasa's picker,
-        adapted to ixigo's plain day-number text cells (no aria-label)."""
-        month_label = target_date.strftime("%B %Y")
-        for _ in range(6):
-            headers = page.get_by_text(re.compile(r"^[A-Z][a-z]+ \d{4}$")).all()
-            texts = [h.inner_text() for h in headers]
-            if month_label in texts:
-                header = headers[texts.index(month_label)]
-                hbox = header.bounding_box()
-                target_day = str(target_date.day)
-                for cell in page.get_by_text(target_day, exact=True).all():
-                    cbox = cell.bounding_box()
-                    if cbox and hbox and abs(cbox["x"] - hbox["x"]) < 250 and cbox["y"] > hbox["y"]:
-                        cell.click()
-                        return True
-                return False
-            advanced = False
-            for btn in page.locator("button, [role=button]").all():
-                try:
-                    if ">" in (btn.inner_text() or "") and len(btn.inner_text().strip()) == 1:
-                        btn.click()
-                        advanced = True
-                        break
-                except Exception:
-                    continue
-            if not advanced:
-                return False
-            page.wait_for_timeout(400)
+        """Click the date, paging forward if needed.
+
+        Two months are shown, and each also holds hidden copies of the first or last
+        days of its neighbours. Only a visible cell may be clicked.
+        """
+        name = f"{target_date:%B} {target_date.day}, {target_date.year}"
+        day = page.locator(f"button:not([disabled]) > abbr[aria-label='{name}']:visible").first
+        next_month = page.locator("button.react-calendar__navigation__next-button:visible").first
+        try:
+            for _ in range(6):
+                if day.count():
+                    day.click(timeout=5000)
+                    return True
+                next_month.click(timeout=3000)
+                page.wait_for_timeout(400)
+        except Exception as e:
+            logger.warning("ixigo calendar: could not pick %s: %s", target_date, str(e)[:200])
         return False
+
+    @staticmethod
+    def _searched_for(url: str, origin: str, dest: str, travel_date: datetime.date) -> bool:
+        """Whether the results page is for this search, so no fare is filed elsewhere."""
+        query = parse_qs(urlparse(url).query)
+        return [query.get(k, [""])[0].upper() for k in ("from", "to", "date")] == [
+            origin.upper(), dest.upper(), f"{travel_date:%d%m%Y}",
+        ]
 
     def _to_raw_quotes(
         self,
