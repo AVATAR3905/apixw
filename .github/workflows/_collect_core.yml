@@ -20,9 +20,9 @@ name: Collect Core (reusable)
 # (airfare_observatory.db) is no longer updated or committed by this
 # workflow; it stays purely a local-dev fallback (see database/session.py).
 #
-# Google Flights does not serve search results to GitHub's servers (since
-# 2026-12-17: its home page or a bot check instead), so these runs need the
-# SERPAPI_KEY secret to collect real fares. An optional PC collector
+# Google Flights seldom serves search results to GitHub's servers (since
+# 2026-12-17: its home page or a bot check instead), so without the SERPAPI_KEY
+# secret these runs depend on Ixigo. An optional PC collector
 # (scripts/run_local_collection.ps1) shares the same job table; each collects
 # only what is still missing. See RESTART.md.
 

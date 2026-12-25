@@ -28,18 +28,19 @@ one job table, so each only collects what the others have not.
 
 | Collector | Needs | What it collects |
 |---|---|---|
-| GitHub Actions (`_collect_core.yml`), four times a day | `SERPAPI_KEY` secret | Google Flights fares for T+15 (the published headline), once a day |
+| GitHub Actions (`_collect_core.yml`), four times a day | Nothing; `SERPAPI_KEY` secret to be dependable | Ixigo fares; with the key also Google Flights fares for T+15 (the published headline), once a day |
 | A PC (`APIx Local Collection` task), hourly while it is on | `.env` with `DATABASE_URL` | All 50 pairs, from Google Flights, Ixigo and sometimes Akasa |
 
 Either one is enough for a daily headline index. The PC does not have to stay
 on: one hour a day covers all 50 pairs, and on days it is off GitHub still
-collects the headline. **Without either one almost no real fares come
-in**: Akasa sometimes answers GitHub for a route or two. Runs then fail and the
-index keeps its last value, because a national value needs 80% of the routes.
+collects the headline. **Without the key and without a PC, everything depends on
+Ixigo**, plus Google and Akasa on the occasions when they answer GitHub. If Ixigo
+stops or changes its page, runs fail and the index keeps its last value, as on
+24 December 2026, because a national value needs 80% of the routes.
 
-GitHub needs an API because, since 2026-12-17, Google does not serve search
-results to its servers (they get the Flights home page or a bot check), and
-Akasa and Ixigo do not answer them either. SpiceJet and EaseMyTrip refuse
+GitHub needs an API to be dependable because, since 2026-12-17, Google seldom
+serves search results to its servers (they get the Flights home page or a bot
+check). SpiceJet and EaseMyTrip refuse
 automated browsers from any address. Yatra, MakeMyTrip and Cleartrip have no
 live collector.
 
@@ -50,6 +51,8 @@ live collector.
 - A pair is done when Google Flights answered. Otherwise it stays `FAILED` in
   `collection_jobs`, with the reason, and the next run retries it.
 - In live mode only observed fares are stored. A source with no data adds nothing.
+- A fare is stored only for the airports it was found for. Until 2026-12-25 Akasa's
+  fares from Delhi were also filed under routes from Mumbai and Bengaluru.
 - Google Flights requests are 5 to 9 seconds apart. After three refusals in a
   row it is left alone for the rest of the run.
 - A run fails (red on GitHub, exit code 1 in the local log) when fewer than
