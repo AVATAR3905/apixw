@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from apps.api.main import app
+from apps.api.routers.api_v1 import _response_cache
 from database.session import get_db
 from packages.schemas.models import Airline, Base, FareObservation, Route, Source
 from packages.shared.config import settings
@@ -37,7 +38,9 @@ def db():
     ])
     session.commit()
     app.dependency_overrides[get_db] = lambda: session
+    _response_cache._cache.clear()
     yield session
+    _response_cache._cache.clear()  # answers from this database must not reach other tests
     app.dependency_overrides.pop(get_db)
     session.close()
 

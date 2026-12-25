@@ -136,9 +136,6 @@ class ATFContextService:
                 .first()
             )
 
-            idx_val = (
-                headline_idx.index_value if headline_idx else 100.0 + ((fr.date.day - 1) * 0.28)
-            )
             fuel_idx = round((fr.price_per_kl / base_fuel_price) * 100.0, 2)
 
             series.append(
@@ -146,7 +143,8 @@ class ATFContextService:
                     "date": fr.date.isoformat(),
                     "atf_price_kl": fr.price_per_kl,
                     "atf_index": fuel_idx,
-                    "airfare_index": round(idx_val, 2),
+                    # None where no index was published for that day.
+                    "airfare_index": round(headline_idx.index_value, 2) if headline_idx else None,
                     "location": fr.location,
                 }
             )
