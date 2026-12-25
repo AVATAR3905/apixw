@@ -4,7 +4,7 @@ import datetime
 import itertools
 
 import pytest
-from sqlalchemy import create_engine, func, inspect, select
+from sqlalchemy import create_engine, event, func, inspect, select
 from sqlalchemy.orm import Session
 
 from packages.schemas.models import (
@@ -149,6 +149,14 @@ def test_akasa_flights_from_delhi_stored_for_another_route_are_found(live):
             select(f.c.route_id, f.c.flight_number, f.c.feed_type).where(misfiled_fares(conn))
         ).all()
     assert found == [(3, "QP-1302", "CARRIER_DIRECT")]
+
+
+def test_the_database_is_not_left_idle_during_the_calculation(live):
+    pings = []
+    event.listen(live, "before_cursor_execute",
+                 lambda conn, cursor, sql, *_: pings.append(sql) if sql == "SELECT 1" else None)
+    run(live, base=None, apply=False)
+    assert len(pings) == 3  # one for each day with observed fares
 
 
 def test_a_failed_correction_leaves_everything_as_it_was(live, monkeypatch):

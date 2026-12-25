@@ -143,9 +143,15 @@ def choose_base(coverage: dict, routes: int) -> datetime.date:
     raise SystemExit("No day has observed fares for the whole basket; choose one with --base")
 
 
-def recalculate(db: Session, days: list, base: datetime.date) -> None:
+def recalculate(db: Session, days: list, base: datetime.date, live: Connection) -> None:
+    """Calculate every day anew in the copy ``db``.
+
+    This takes minutes, and Neon ends a transaction that is idle for five of them, so
+    ``live`` is used once per day.
+    """
     routes = db.query(Route).filter(Route.active).all()
     for day in days:
+        live.execute(select(1))
         DailyIndexCalculatorService.calculate_day_indices(db, day, base_date=base)
         CarrierInflationService.calculate_carrier_indices(
             db, day, base_date=base, horizon_days=HEADLINE_DAYS
@@ -244,7 +250,7 @@ def run(live: Engine, base: datetime.date | None, apply: bool) -> datetime.date:
                     coverage = observed_coverage(db)
                     routes = db.query(Route).filter(Route.active).count()
                     base = base or choose_base(coverage, routes)
-                    recalculate(db, list(coverage), base)
+                    recalculate(db, list(coverage), base, conn)
                 with copy.connect() as corrected:
                     report(conn, coverage, base, headline(corrected))
                     if apply:
