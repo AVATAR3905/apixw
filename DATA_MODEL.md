@@ -178,7 +178,7 @@ The observatory supports **PostgreSQL / TimescaleDB** in production environments
 - `id` (Integer, Primary Key)
 - `version` (String, unique: APIX-2.0)
 - `name` (String)
-- `base_period` (String: 2026-08-01)
+- `base_period` (String: 2026-09-09)
 - `anchor_lead_time` (String: T+15)
 - `price_estimator` (String: LOWEST_ECONOMY_CARRIER_MEDIAN)
 - `missing_data_method` (String: EXCLUDE_SOLD_OUT_RECORD_COVERAGE)

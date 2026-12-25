@@ -481,7 +481,7 @@ class MethodologyVersion(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     version = Column(String(50), unique=True, nullable=False)  # APIX-2.0
     name = Column(String(100), nullable=False)
-    base_period = Column(String(50), default="2026-08-01")
+    base_period = Column(String(50), default="2026-09-09")
     anchor_lead_time = Column(String(20), default="T+15")
     price_estimator = Column(String(50), default="LOWEST_ECONOMY_JEVONS_GEOMETRIC_MEAN")
     missing_data_method = Column(String(50), default="EXCLUDE_SOLD_OUT_RECORD_COVERAGE")

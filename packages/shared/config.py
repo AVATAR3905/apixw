@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     ACTIVE_METHODOLOGY_VERSION: str = "APIX-2.0"
     ACTIVE_WEIGHT_VERSION: str = "DGCA_2026_V1"
     ANCHOR_LEAD_TIME: str = "T+15"
-    BASE_PERIOD: str = "2026-08-01"
+    BASE_PERIOD: str = "2026-09-09"
     MINIMUM_COVERAGE_RATE: float = 80.0
 
     # Extraction stage control (OCR / VLM escalation)

@@ -1004,7 +1004,7 @@ def list_routes_summary(db: Session = Depends(get_db)):
             FareObservation.base_fare,
             FareObservation.flight_number,
         )
-        .filter(FareObservation.route_id.in_(route_ids))
+        .filter(FareObservation.route_id.in_(route_ids), observed_or_demo(db))
         .all()
     ):
         flight_numbers_by_route.setdefault(route_id, set()).add(flight_number)
@@ -1096,7 +1096,7 @@ def get_route_detail(
     # Query real observations for this corridor
     observations = (
         db.query(FareObservation)
-        .filter(FareObservation.route_id == route.id)
+        .filter(FareObservation.route_id == route.id, observed_or_demo(db))
         .order_by(FareObservation.search_timestamp.desc())
         .all()
     )

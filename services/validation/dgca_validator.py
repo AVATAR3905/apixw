@@ -198,7 +198,7 @@ class DGCAValidator:
                 continue
 
             # Convert APIX index to fare estimate (using base period reference)
-            # APIX index is relative to base (2026-08-01 = 100)
+            # APIX index is relative to base (settings.BASE_PERIOD = 100)
             # For validation, we compare relative changes or use route-level fares
             metrics = self.compute_validation_metrics(
                 [dgca_point.avg_fare],

@@ -11,10 +11,12 @@ from sqlalchemy.pool import StaticPool
 from apps.api.main import app
 from database.session import get_db
 from packages.schemas.models import Airline, Base, FareObservation, Route, Source
+from packages.shared.config import settings
 from packages.shared.time_utils import utcnow
 from packages.statistics.recent_fares import recent_since
 from services.collectors.health_service import CollectorHealthService
 from services.scheduler.collection_scheduler import CollectionScheduler
+from services.validation.dgca_benchmark_comparator import DGCABenchmarkComparator
 
 LATEST = datetime.datetime(2026, 12, 22, 18, 30)
 
@@ -77,6 +79,26 @@ def test_pages_use_recent_observed_fares(db):
 
     (window,) = client.get("/api/v1/analytics/intraday-volatility/DEL-BOM").json()["windows"]
     assert (window["min_fare"], window["sample_count"]) == (4000.0, 2)
+
+
+def test_price_pages_leave_out_fares_that_were_not_observed(db):
+    base_day = datetime.datetime.fromisoformat(settings.BASE_PERIOD)
+    for seen, fare in ((base_day, 5000.0), (LATEST, 6000.0)):
+        for kind in ({}, {"is_synthetic": True}, {"source_id": 10}):
+            add(db, 0, fare if not kind else 1600.0, ahead=15, search_timestamp=seen, **kind)
+    client = TestClient(app)
+    period = "route=DEL-BOM&date_from=2026-09-01&date_to=2026-12-31"
+
+    points = client.get("/index?route=DEL-BOM&advance_purchase_days=15").json()["points"]
+    assert [p["index_value"] for p in points] == [100.0, 120.0]
+    cells = client.get(f"/analytics/heatmap?{period}").json()["cells"]
+    assert [(c["min_fare_inr"], c["fare_count"]) for c in cells] == [(5000.0, 1), (6000.0, 1)]
+    (point,) = client.get(f"/analytics/elasticity?{period}").json()["points"]
+    assert (point["min_fare_inr"], point["fare_count"]) == (5000.0, 2)
+    (corridor,) = client.get("/api/v1/corridors").json()
+    detail = client.get("/api/v1/corridors/DEL-BOM").json()
+    assert "1600" not in f"{corridor} {detail}"
+    assert DGCABenchmarkComparator._route_base_fare(db, 1, "2026-12") == 5000.0
 
 
 def test_pages_answer_with_an_empty_database(db):

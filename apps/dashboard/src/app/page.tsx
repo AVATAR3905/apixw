@@ -154,7 +154,7 @@ export default function NationalOverviewPage() {
   const headlineCiLabel =
     headlineCiLower != null && headlineCiUpper != null
       ? `95% CI ${headlineCiLower.toFixed(2)}–${headlineCiUpper.toFixed(2)}`
-      : `Base 2026-08-01 = 100`;
+      : `Base 2026-09-09 = 100`;
 
   const leadTimeRibbon = [
     { horizon: "T+1", title: "Departure Eve", val: ribbonMap["T+1"]?.val || "—", change: ribbonMap["T+1"]?.change || "—", status: "Severe Yield Surge", badgeVariant: "danger" as const },

@@ -144,7 +144,7 @@ export default function CarrierInflationPage() {
                   {c.index_value.toFixed(1)}
                 </div>
                 <div className="text-[11px] font-sans text-mid-gray mt-0.5">
-                  Base: 2026-08-01 = 100.0
+                  Base: 2026-09-09 = 100.0
                 </div>
               </div>
 

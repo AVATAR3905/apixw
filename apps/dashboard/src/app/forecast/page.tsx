@@ -143,7 +143,7 @@ export default function ForecastPage() {
         <StatCard
           title="Headline Index (T+15)"
           value={historyForecast?.history?.[historyForecast.history.length - 1]?.value?.toFixed(2) ?? "—"}
-          subtitle={`Base 2026-08-01 = 100 | ${historyForecast?.history?.[historyForecast.history.length - 1]?.date ?? "—"}`}
+          subtitle={`Base 2026-09-09 = 100 | ${historyForecast?.history?.[historyForecast.history.length - 1]?.date ?? "—"}`}
           icon={<TrendingUp className="h-6 w-6" />}
           trend={{ value: "—", direction: "neutral" as const, label: "24h" }}
           badge="LIVE"
