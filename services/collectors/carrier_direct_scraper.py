@@ -303,8 +303,11 @@ class CarrierDirectScraper:
             if blocked:
                 logger.warning("Bot-challenge / block page detected for %s at %s", code, target_url)
             elif code == "SG":
-                quotes = self._parse_spicejet_availability(
-                    api_responses, origin, dest, travel_date_str, advance_days
+                quotes = self._on_route(
+                    self._parse_spicejet_availability(
+                        api_responses, origin, dest, travel_date_str, advance_days
+                    ),
+                    origin, dest,
                 )
             else:
                 # Generic path for carriers without a verified JSON schema:
@@ -408,6 +411,13 @@ class CarrierDirectScraper:
                 return []
             await page.wait_for_timeout(600)
 
+            # The form has kept its default origin before, and then answered with
+            # flights from Delhi whatever had been asked for.
+            shown = [await page.locator(f).first.input_value() for f in ("#From", "#To")]
+            if origin.upper() not in shown[0] or dest.upper() not in shown[1]:
+                logger.warning("Akasa: the form shows %s instead of %s-%s", shown, origin, dest)
+                return []
+
             search_btn = await page.query_selector("button:has-text('Search Flights')")
             if search_btn is None or not await search_btn.is_enabled():
                 return []  # form validation didn't clear (bad city/date match)
@@ -416,7 +426,22 @@ class CarrierDirectScraper:
         finally:
             await page.close()
 
-        return self._parse_akasa_availability(api_responses, origin, dest, travel_date, advance_days)
+        return self._on_route(
+            self._parse_akasa_availability(api_responses, origin, dest, travel_date, advance_days),
+            origin, dest,
+        )
+
+    @staticmethod
+    def _on_route(quotes: List[Dict[str, Any]], origin: str, dest: str) -> List[Dict[str, Any]]:
+        """Only the flights between the two airports that were asked for."""
+        route = (origin.upper(), dest.upper())
+        kept = [q for q in quotes if (q["origin_airport"], q["destination_airport"]) == route]
+        if len(kept) < len(quotes):
+            others = sorted({f"{q['origin_airport']}-{q['destination_airport']}"
+                             for q in quotes if q not in kept})
+            logger.warning("Asked for %s-%s: ignored %d flights on %s",
+                           *route, len(quotes) - len(kept), ", ".join(others))
+        return kept
 
     @staticmethod
     async def _click_akasa_suggestion(page, city_name: str) -> bool:

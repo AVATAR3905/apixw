@@ -46,7 +46,12 @@ def real_data_problem(summary: dict) -> str | None:
     # One day may be missed; the usual reason is that only one airline could be read.
     age = summary.get("index_age_days", 0)
     if age is None or age > 1:
-        return f"the index was last published {'never' if age is None else f'{age} days ago'}"
+        found = ", ".join(f"{k} {n}" for k, n in summary.get("real_quotes_by_source", {}).items())
+        when = "never published" if age is None else f"last published {age} days ago"
+        return (
+            f"the index was {when}, because too few airlines could be read "
+            f"(fares found in this run: {found or 'none'})"
+        )
     return None
 
 

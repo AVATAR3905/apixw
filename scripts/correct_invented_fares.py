@@ -1,7 +1,8 @@
-"""Take invented fares out of the index history.
+"""Take invented and misfiled fares out of the index history.
 
 Until 2026-12-22 some collectors stored generated prices as if they had been
-observed, and August 2026, including the index base day, is demo data only.
+observed, and August 2026, including the index base day, is demo data only. Until
+2026-12-25 fares of Akasa flights from Delhi were also stored for other routes.
 
 Without options nothing is changed: the database is read in a read-only
 transaction, the correction is carried out on a temporary copy, and the result is
@@ -21,7 +22,7 @@ from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from sqlalchemy import String, cast, create_engine, func, insert, or_, select, text, update  # noqa: E402
+from sqlalchemy import String, cast, create_engine, false, func, insert, or_, select, text, update  # noqa: E402
 from sqlalchemy.engine import Connection, Engine  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
@@ -71,10 +72,38 @@ def invented_fares(conn: Connection):
     )
 
 
+def misfiled_fares(conn: Connection):
+    """Condition for fares of Akasa flights from Delhi that were stored for another route.
+
+    Akasa's search form had kept its default origin. Such a fare shows by its flight
+    number, which the same collector also found from Delhi to the same destination.
+    """
+    akasa = (
+        (FARES.c.feed_type == "CARRIER_DIRECT")
+        & FARES.c.airline_id.in_(conn.scalars(select(Airline.id).where(Airline.code == "QP")).all())
+    )
+    routes = conn.execute(select(Route.id, Route.origin_airport, Route.destination_airport)).all()
+    from_delhi = {dest: id_ for id_, origin, dest in routes if origin == "DEL"}
+    misfiled = [false()]
+    for id_, origin, dest in routes:
+        if origin != "DEL" and dest in from_delhi:
+            flights = conn.scalars(
+                select(FARES.c.flight_number).distinct()
+                .where(akasa, FARES.c.route_id == from_delhi[dest])
+            ).all()
+            misfiled.append((FARES.c.route_id == id_) & FARES.c.flight_number.in_(flights))
+    return FARES.c.is_synthetic.is_(False) & akasa & or_(*misfiled)
+
+
+def wrong_fares(conn: Connection):
+    """Condition for every fare the correction takes out."""
+    return invented_fares(conn) | misfiled_fares(conn)
+
+
 def copy_observed_fares(conn: Connection, target: Engine) -> None:
     """Copy the reference tables and every genuinely observed fare to ``target``."""
     Base.metadata.create_all(target)
-    observed = select(FARES).where(FARES.c.is_synthetic.is_(False), ~invented_fares(conn))
+    observed = select(FARES).where(FARES.c.is_synthetic.is_(False), ~wrong_fares(conn))
     with target.begin() as copy:
         for query, table in [
             *((select(m.__table__), m.__table__) for m in (Source, Route, Airline, RouteWeight)),
@@ -139,14 +168,14 @@ def headline(conn: Connection) -> dict:
 
 
 def write_correction(conn: Connection, corrected: Connection) -> None:
-    """Back up, flag the invented fares and swap in the recalculated values."""
-    invented = invented_fares(conn)
+    """Back up, flag the wrong fares and swap in the recalculated values."""
+    wrong = wrong_fares(conn)
     for table in REPLACED:
         conn.execute(text(f"CREATE TABLE {backup_name(table)} AS SELECT * FROM {table.name}"))
-    ids = select(FARES.c.id).where(invented)
+    ids = select(FARES.c.id).where(wrong)
     compiled = ids.compile(dialect=conn.dialect, compile_kwargs={"literal_binds": True})
     conn.execute(text(f"CREATE TABLE {FLAGGED_BACKUP} AS {compiled}"))
-    conn.execute(update(FARES).where(invented).values(is_synthetic=True))
+    conn.execute(update(FARES).where(wrong).values(is_synthetic=True))
     for table in REPLACED:
         conn.execute(table.delete())
     for table in RECALCULATED:
@@ -171,12 +200,13 @@ def restore(conn: Connection) -> None:
 
 def report(conn: Connection, coverage: dict, base: datetime.date, new: dict) -> None:
     old = headline(conn)
-    invented = invented_fares(conn)
+    invented, misfiled = invented_fares(conn), misfiled_fares(conn)
     month = func.substr(cast(FARES.c.search_timestamp, String), 1, 7)
     counts: dict = defaultdict(Counter)
     for kind, condition in {
-        "observed": FARES.c.is_synthetic.is_(False) & ~invented,
+        "observed": FARES.c.is_synthetic.is_(False) & ~wrong_fares(conn),
         "invented, stored as observed": invented,
+        "stored for the wrong route": misfiled,
         "marked as generated": FARES.c.is_synthetic.is_(True),
     }.items():
         for m, n in conn.execute(select(month, func.count()).where(condition).group_by(month)):
